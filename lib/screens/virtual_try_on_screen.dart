@@ -1178,7 +1178,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> {
     }
 
     _controller = controller;
-    _controller!.loadRequest(Uri.parse('https://ehsanwwe.github.io/open-makeup-sdk/'));
+    _controller!.loadRequest(Uri.parse('https://makeup.tonematch.web.id/'));
   }
 
   Future<void> _injectCleanMirrorAndBridge() async {
