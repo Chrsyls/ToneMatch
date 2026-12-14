@@ -12,13 +12,13 @@ import 'virtual_try_on_screen.dart';
 class ResultScreen extends StatefulWidget {
   final String detectedUndertone;
   final String? imagePath;
-  final String? initialPersonName;
+  final String? personName;
 
   const ResultScreen({
     super.key,
     required this.detectedUndertone,
     this.imagePath,
-    this.initialPersonName,
+    this.personName,
   });
 
   @override
@@ -35,38 +35,17 @@ class _ResultScreenState extends State<ResultScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedCategory = 'all';
 
-  // State untuk Labeling / Penamaan Orang pada Hasil Klasifikasi
-  String _defaultPersonName = 'Person 1';
-  String _personLabel = 'Person 1';
-  bool _isCustomLabeled = false;
+  String get _displayPersonLabel {
+    final name = widget.personName?.trim();
+    if (name != null && name.isNotEmpty) return name;
+    return 'Person 1';
+  }
 
   @override
   void initState() {
     super.initState();
-    _initPersonLabel();
     _initAndFetch();
     _searchController.addListener(_filterProducts);
-  }
-
-  Future<void> _initPersonLabel() async {
-    final prefs = await SharedPreferences.getInstance();
-    final int nextCounter = (prefs.getInt('tonematch_person_counter') ?? 0) + 1;
-    await prefs.setInt('tonematch_person_counter', nextCounter);
-
-    final String generatedDefault = 'Person $nextCounter';
-    final String? provided = widget.initialPersonName?.trim();
-
-    if (!mounted) return;
-    setState(() {
-      _defaultPersonName = generatedDefault;
-      if (provided != null && provided.isNotEmpty) {
-        _personLabel = provided;
-        _isCustomLabeled = true;
-      } else {
-        _personLabel = generatedDefault;
-        _isCustomLabeled = false;
-      }
-    });
   }
 
   Future<void> _initAndFetch() async {
@@ -79,113 +58,6 @@ class _ResultScreenState extends State<ResultScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _showEditPersonLabelDialog() {
-    final TextEditingController labelCtrl = TextEditingController(
-      text: _isCustomLabeled ? _personLabel : '',
-    );
-
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFCE4EC),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.person_pin_rounded, color: Color(0xFFE91E63), size: 22),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text(
-                  'Label Nama Orang',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF4A2333),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Beri nama untuk hasil analisis undertone ini (kosongkan jika ingin memakai nama default).',
-                style: TextStyle(fontSize: 12.5, color: Color(0xFF7A5C61), height: 1.4),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: labelCtrl,
-                autofocus: true,
-                textCapitalization: TextCapitalization.words,
-                maxLength: 32,
-                decoration: InputDecoration(
-                  labelText: 'Nama / Label Orang',
-                  hintText: 'Contoh: $_defaultPersonName, Rina, Klien A',
-                  prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFFE91E63)),
-                  filled: true,
-                  fillColor: const Color(0xFFFFF5F8),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: Color(0xFFE91E63), width: 1.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  _personLabel = _defaultPersonName;
-                  _isCustomLabeled = false;
-                });
-                Navigator.pop(ctx);
-              },
-              child: Text(
-                'Pakai Default ($_defaultPersonName)',
-                style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 12),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFE91E63),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () {
-                final input = labelCtrl.text.trim();
-                setState(() {
-                  if (input.isEmpty) {
-                    _personLabel = _defaultPersonName;
-                    _isCustomLabeled = false;
-                  } else {
-                    _personLabel = input;
-                    _isCustomLabeled = true;
-                  }
-                });
-                Navigator.pop(ctx);
-              },
-              child: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
-      },
-    );
   }
 
   Future<void> _fetchRecommendations() async {
@@ -216,11 +88,9 @@ class _ResultScreenState extends State<ResultScreen> {
     }
   }
 
-  // Klasifikasi produk diperbaiki urutannya dari yang paling spesifik agar tidak salah kategori
   String _detectCategory(String productName) {
     final lower = productName.toLowerCase();
 
-    // 1. Cek Eye & Blush terlebih dahulu (sebelum kata umum seperti 'matte' atau 'cream')
     if (lower.contains('eyeshadow') ||
         lower.contains('eye shadow') ||
         lower.contains('eyeliner') ||
@@ -238,7 +108,6 @@ class _ResultScreenState extends State<ResultScreen> {
       return 'blush_eye';
     }
 
-    // 2. Cek Powder (bedak) sebelum Foundation/Base
     if (lower.contains('powder') ||
         lower.contains('two way cake') ||
         lower.contains('loose') ||
@@ -247,7 +116,6 @@ class _ResultScreenState extends State<ResultScreen> {
       return 'powder';
     }
 
-    // 3. Cek Base / Complexion
     if (lower.contains('cushion') ||
         lower.contains('foundation') ||
         lower.contains('concealer') ||
@@ -260,7 +128,6 @@ class _ResultScreenState extends State<ResultScreen> {
       return 'base';
     }
 
-    // 4. Cek Lip Products
     if (lower.contains('lip') ||
         lower.contains('tint') ||
         lower.contains('lipstick') ||
@@ -630,7 +497,7 @@ class _ResultScreenState extends State<ResultScreen> {
     final topProducts = _recommendations.take(2).map((e) => "• ${e['brand']} - ${e['product_name']}").join("\n");
 
     final shareText = "✨ *Hasil Analisis ToneMatch* ✨\n\n"
-        "Nama / Label: *$_personLabel*\n"
+        "Nama / Label: *$_displayPersonLabel*\n"
         "Undertone Kulit: *$undertoneTitle*\n"
         "💄 *Rekomendasi Produk Terbaik:*\n"
         "${topProducts.isNotEmpty ? topProducts : '- Belum ada produk'}\n\n"
@@ -668,7 +535,7 @@ class _ResultScreenState extends State<ResultScreen> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Text(
-                        _personLabel,
+                        _displayPersonLabel,
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w800,
@@ -899,66 +766,38 @@ class _ResultScreenState extends State<ResultScreen> {
                             ),
                             child: Column(
                               children: [
-                                // Badge Labeling / Penamaan Orang (Klik untuk mengubah nama, otomatis pakai default jika tidak diubah)
-                                GestureDetector(
-                                  onTap: _showEditPersonLabelDialog,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withOpacity(0.8),
-                                      borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(
-                                        color: const Color(0xFFE91E63).withOpacity(0.45),
-                                        width: 1.2,
+                                // Badge Nama Label Orang dari History (Read-Only)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.8),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: const Color(0xFFE91E63).withOpacity(0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.person_rounded,
+                                        size: 15,
+                                        color: Color(0xFFE91E63),
                                       ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.person_outline_rounded,
-                                          size: 16,
-                                          color: Color(0xFFE91E63),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            _personLabel,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF4A2333),
-                                            ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          _displayPersonLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF4A2333),
                                           ),
                                         ),
-                                        if (!_isCustomLabeled) ...[
-                                          const SizedBox(width: 5),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFFCE4EC),
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: const Text(
-                                              'Default',
-                                              style: TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.bold,
-                                                color: Color(0xFFE91E63),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                        const SizedBox(width: 6),
-                                        const Icon(
-                                          Icons.edit_rounded,
-                                          size: 14,
-                                          color: Color(0xFF7A5C61),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 const SizedBox(height: 14),
@@ -976,7 +815,7 @@ class _ResultScreenState extends State<ResultScreen> {
                                   const SizedBox(height: 10),
                                 ],
                                 Text(
-                                  'Undertone $_personLabel Terdeteksi:',
+                                  'Undertone $_displayPersonLabel Terdeteksi:',
                                   style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 14),
                                 ),
                                 const SizedBox(height: 4),

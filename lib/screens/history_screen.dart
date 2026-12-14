@@ -20,6 +20,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _currentUid = 'usr_dummy_01';
   final String baseUrl = 'http://10.4.89.111:8000';
 
+  // Map penyimpanan label kustom per history_id
+  Map<String, String> _customLabels = {};
+
   @override
   void initState() {
     super.initState();
@@ -29,7 +32,177 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _initAndFetchHistory() async {
     final prefs = await SharedPreferences.getInstance();
     _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
+
+    final String? rawLabels = prefs.getString('tonematch_history_labels_$_currentUid');
+    if (rawLabels != null) {
+      try {
+        final decoded = json.decode(rawLabels) as Map<String, dynamic>;
+        _customLabels = decoded.map((k, v) => MapEntry(k, v.toString()));
+      } catch (_) {}
+    }
+
     await _fetchHistoryFromMySQL();
+  }
+
+  Future<void> _saveLabelsToPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('tonematch_history_labels_$_currentUid', json.encode(_customLabels));
+  }
+
+  String _getDefaultLabelForIndex(int index) {
+    // Urutan kronologis: item terlama = Person 1, terbaru = Person N
+    final int personNumber = _historyData.length - index;
+    return 'Person ${personNumber > 0 ? personNumber : index + 1}';
+  }
+
+  String _getEffectiveLabel(Map<String, dynamic> item, int index) {
+    final String historyId = item['history_id'].toString();
+    final String? savedCustom = _customLabels[historyId];
+    if (savedCustom != null && savedCustom.trim().isNotEmpty) {
+      return savedCustom.trim();
+    }
+    final String? backendLabel = item['person_name']?.toString();
+    if (backendLabel != null && backendLabel.trim().isNotEmpty) {
+      return backendLabel.trim();
+    }
+    return _getDefaultLabelForIndex(index);
+  }
+
+  bool _hasCustomLabel(Map<String, dynamic> item) {
+    final String historyId = item['history_id'].toString();
+    final String? savedCustom = _customLabels[historyId];
+    if (savedCustom != null && savedCustom.trim().isNotEmpty) return true;
+    final String? backendLabel = item['person_name']?.toString();
+    return backendLabel != null && backendLabel.trim().isNotEmpty;
+  }
+
+  void _showEditHistoryLabelDialog(Map<String, dynamic> item, int index) {
+    final String historyId = item['history_id'].toString();
+    final String defaultName = _getDefaultLabelForIndex(index);
+    final bool isCustom = _hasCustomLabel(item);
+    final TextEditingController labelCtrl = TextEditingController(
+      text: isCustom ? _getEffectiveLabel(item, index) : '',
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+          contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.person_pin_rounded, color: Color(0xFFE91E63), size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Label Nama Orang',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF4A2333),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // SingleChildScrollView mencegah Bottom Overflow saat keyboard muncul
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Beri nama untuk hasil klasifikasi ini (kosongkan jika ingin memakai nama default).',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF7A5C61), height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: labelCtrl,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.words,
+                  maxLength: 32,
+                  decoration: InputDecoration(
+                    labelText: 'Nama / Label Orang',
+                    hintText: 'Contoh: $defaultName, Nailah, Klien A',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFFE91E63), size: 20),
+                    filled: true,
+                    fillColor: const Color(0xFFFFF5F8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE91E63), width: 1.5),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                TextButton(
+                  onPressed: () async {
+                    setState(() {
+                      _customLabels.remove(historyId);
+                      item['person_name'] = null;
+                    });
+                    await _saveLabelsToPrefs();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: Text(
+                    'Pakai Default ($defaultName)',
+                    style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 12),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFE91E63),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () async {
+                    final String input = labelCtrl.text.trim();
+                    setState(() {
+                      if (input.isEmpty) {
+                        _customLabels.remove(historyId);
+                        item['person_name'] = null;
+                      } else {
+                        _customLabels[historyId] = input;
+                        item['person_name'] = input;
+                      }
+                    });
+                    await _saveLabelsToPrefs();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _fetchHistoryFromMySQL() async {
@@ -63,7 +236,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     try {
       final response = await http.delete(Uri.parse('$baseUrl/api/v1/history/$historyId'));
       if (response.statusCode == 200) {
-        setState(() => _historyData.removeWhere((item) => item['history_id'] == historyId));
+        setState(() {
+          _historyData.removeWhere((item) => item['history_id'] == historyId);
+          _customLabels.remove(historyId);
+        });
+        await _saveLabelsToPrefs();
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Riwayat berhasil dihapus')));
       }
     } catch (e) {
@@ -143,12 +320,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   padding: const EdgeInsets.symmetric(horizontal: 24),
                                   itemCount: _historyData.length,
                                   itemBuilder: (context, index) {
-                                    final item = _historyData[index];
-                                    final historyId = item['history_id'];
+                                    final item = Map<String, dynamic>.from(_historyData[index]);
+                                    final historyId = item['history_id'].toString();
                                     final rawUndertone = item['detected_undertone'].toString();
                                     final undertoneDisplay = rawUndertone.toUpperCase();
                                     final date = _formatDate(item['created_at']);
                                     final imageUrl = item['image_url'] != null ? '$baseUrl/${item['image_url']}' : null;
+                                    final String personLabel = _getEffectiveLabel(item, index);
+                                    final bool isCustom = _hasCustomLabel(item);
 
                                     return Padding(
                                       padding: const EdgeInsets.only(bottom: 16.0),
@@ -161,6 +340,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                               builder: (context) => ResultScreen(
                                                 detectedUndertone: rawUndertone.toLowerCase(),
                                                 imagePath: item['image_url'],
+                                                personName: personLabel,
                                               ),
                                             ),
                                           );
@@ -170,23 +350,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                           child: BackdropFilter(
                                             filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                                             child: Container(
-                                              padding: const EdgeInsets.all(16),
+                                              padding: const EdgeInsets.all(14),
                                               decoration: BoxDecoration(
-                                                color: Colors.white.withOpacity(0.4),
+                                                color: Colors.white.withOpacity(0.45),
                                                 borderRadius: BorderRadius.circular(20),
-                                                border: Border.all(color: Colors.white.withOpacity(0.6), width: 1.5),
+                                                border: Border.all(color: Colors.white.withOpacity(0.65), width: 1.5),
                                               ),
                                               child: Row(
                                                 children: [
                                                   Container(
-                                                    width: 60,
-                                                    height: 60,
+                                                    width: 62,
+                                                    height: 62,
                                                     decoration: BoxDecoration(
                                                       color: Colors.white.withOpacity(0.6),
-                                                      borderRadius: BorderRadius.circular(12),
+                                                      borderRadius: BorderRadius.circular(14),
                                                     ),
                                                     child: ClipRRect(
-                                                      borderRadius: BorderRadius.circular(12),
+                                                      borderRadius: BorderRadius.circular(14),
                                                       child: imageUrl != null
                                                           ? Image.network(
                                                               imageUrl,
@@ -196,21 +376,73 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                           : const Icon(Icons.image_outlined, color: Color(0xFFE91E63)),
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 16),
+                                                  const SizedBox(width: 14),
                                                   Expanded(
                                                     child: Column(
                                                       crossAxisAlignment: CrossAxisAlignment.start,
                                                       children: [
+                                                        // Chip Label Nama Orang (Tap untuk edit label)
+                                                        GestureDetector(
+                                                          onTap: () => _showEditHistoryLabelDialog(
+                                                            _historyData[index] as Map<String, dynamic>,
+                                                            index,
+                                                          ),
+                                                          child: Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                                            decoration: BoxDecoration(
+                                                              color: isCustom
+                                                                  ? const Color(0xFFE91E63).withOpacity(0.14)
+                                                                  : Colors.white.withOpacity(0.75),
+                                                              borderRadius: BorderRadius.circular(10),
+                                                              border: Border.all(
+                                                                color: const Color(0xFFE91E63).withOpacity(0.35),
+                                                              ),
+                                                            ),
+                                                            child: Row(
+                                                              mainAxisSize: MainAxisSize.min,
+                                                              children: [
+                                                                const Icon(
+                                                                  Icons.person_rounded,
+                                                                  size: 13,
+                                                                  color: Color(0xFFE91E63),
+                                                                ),
+                                                                const SizedBox(width: 4),
+                                                                Flexible(
+                                                                  child: Text(
+                                                                    personLabel,
+                                                                    maxLines: 1,
+                                                                    overflow: TextOverflow.ellipsis,
+                                                                    style: const TextStyle(
+                                                                      fontSize: 12,
+                                                                      fontWeight: FontWeight.w800,
+                                                                      color: Color(0xFF4A2333),
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(width: 4),
+                                                                const Icon(
+                                                                  Icons.edit_rounded,
+                                                                  size: 12,
+                                                                  color: Color(0xFFE91E63),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(height: 5),
                                                         Text(
                                                           'Undertone: $undertoneDisplay',
                                                           style: const TextStyle(
                                                             fontWeight: FontWeight.bold,
-                                                            fontSize: 16,
+                                                            fontSize: 15,
                                                             color: Color(0xFF4A2333),
                                                           ),
                                                         ),
-                                                        const SizedBox(height: 6),
-                                                        Text(date, style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 14)),
+                                                        const SizedBox(height: 2),
+                                                        Text(
+                                                          date,
+                                                          style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 12.5),
+                                                        ),
                                                       ],
                                                     ),
                                                   ),

@@ -13,8 +13,9 @@ import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/community_preset_service.dart';
+import 'community_screen.dart';
 
-typedef JsonMap = Map<String, dynamic>;
 typedef StringMap = Map<String, String>;
 
 class VirtualTryOnScreen extends StatefulWidget {
@@ -24,6 +25,11 @@ class VirtualTryOnScreen extends StatefulWidget {
   final String? initialProductName;
   final bool isFreeExperiment;
 
+  final Map<String, String>? initialPresetLayers;
+  final Map<String, int>? initialPresetPatterns;
+  final String? initialPresetName;
+  final double? initialOpacity;
+
   const VirtualTryOnScreen({
     super.key,
     required this.undertone,
@@ -31,6 +37,10 @@ class VirtualTryOnScreen extends StatefulWidget {
     this.initialColorHex,
     this.initialProductName,
     this.isFreeExperiment = false,
+    this.initialPresetLayers,
+    this.initialPresetPatterns,
+    this.initialPresetName,
+    this.initialOpacity,
   });
 
   @override
@@ -50,14 +60,13 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
   bool _isCapturing = false;
   bool _showFlashEffect = false;
 
-  // State untuk Mode Upload Image Try-On
   bool _isUploadedImageMode = false;
   bool _isValidatingUpload = false;
 
-  // Key untuk merender Report Card menjadi gambar/PDF
   final GlobalKey _reportCardKey = GlobalKey();
 
   List<dynamic> _apiProducts = [];
+  List<CommunityPresetPost> _communitySavedPresets = [];
   JsonMap? _matchedProduct;
   String _currentUid = 'usr_dummy_01';
   final String _localBaseUrl = 'http://10.4.89.111:8000';
@@ -146,46 +155,51 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       }
     }
 
+    final List<JsonMap> communityItems = _communitySavedPresets.map((cp) {
+      return <String, dynamic>{
+        'name': '★ ${cp.presetName}',
+        'layers': cp.layers,
+        'patterns': cp.patterns,
+        'opacity': cp.opacity,
+        'is_community': true,
+      };
+    }).toList();
+
+    List<JsonMap> builtIn;
     if (targetTone == 'warm') {
-      return [
+      builtIn = [
         {'name': 'Latina Baddie', 'layers': {'lipstick': '#8C1D18', 'blush': '#A84A38', 'foundation': '#D6A473', 'eyeshadow': '#542A1C', 'eyeliner': '#1A1A1A'}},
         {'name': 'Arabic Glam', 'layers': {'lipstick': '#915B32', 'blush': '#B86A50', 'foundation': '#E5B88B', 'eyeshadow': '#AD5D3B', 'eyeliner': '#1A1A1A'}},
         {'name': 'Sunkissed Igari', 'layers': {'lipstick': '#E8523A', 'blush': '#E86842', 'foundation': '#F3D6B6', 'eyeshadow': '#D48B6A', 'eyeliner': '#5C3A21'}},
         {'name': 'Warm Sunset', 'layers': {'lipstick': '#E05A47', 'blush': '#D96B43', 'foundation': '#E5B88B', 'eyeshadow': '#B55239', 'eyeliner': '#4A3525'}},
         {'name': 'Golden Glow', 'layers': {'lipstick': '#C67B5C', 'blush': '#E08A68', 'foundation': '#F3D6B6', 'eyeshadow': '#C68B59', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Peachy Coral', 'layers': {'lipstick': '#F27961', 'blush': '#F48B72', 'foundation': '#F7E1C6', 'eyeshadow': '#D97B59', 'eyeliner': '#5C3A21'}},
-        {'name': 'Spiced Autumn', 'layers': {'lipstick': '#9E2A2B', 'blush': '#B83B2A', 'foundation': '#DCAC80', 'eyeshadow': '#7D3522', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Caramel Latte', 'layers': {'lipstick': '#B86A50', 'blush': '#C67B5C', 'foundation': '#EDD0AA', 'eyeshadow': '#8D4E3F', 'eyeliner': '#5C3A21'}},
       ];
     } else if (targetTone == 'cool') {
-      return [
+      builtIn = [
         {'name': 'Siren Eyes', 'layers': {'lipstick': '#8E2457', 'blush': '#A83B5E', 'foundation': '#E5B8A8', 'eyeshadow': '#3E4E6C', 'eyeliner': '#1A1A1A'}},
         {'name': 'Soft Goth', 'layers': {'lipstick': '#590822', 'blush': '#821D48', 'foundation': '#FCE8E1', 'eyeshadow': '#3D1430', 'eyeliner': '#1A1A1A'}},
         {'name': 'Douyin Doll', 'layers': {'lipstick': '#E35D82', 'blush': '#F08CAE', 'foundation': '#FDF0EC', 'eyeshadow': '#E8B4C8', 'eyeliner': '#4A1A4B'}},
         {'name': 'Berry Chic', 'layers': {'lipstick': '#B4002E', 'blush': '#C85A7C', 'foundation': '#ECC4B2', 'eyeshadow': '#8E44AD', 'eyeliner': '#1A1A1A'}},
         {'name': 'Cool Mauve', 'layers': {'lipstick': '#7A1C4B', 'blush': '#B95C82', 'foundation': '#F7DFD4', 'eyeshadow': '#7D4E6D', 'eyeliner': '#33333D'}},
-        {'name': 'Icy Rose', 'layers': {'lipstick': '#D94E78', 'blush': '#F08CAE', 'foundation': '#E5B8A8', 'eyeshadow': '#A36A8E', 'eyeliner': '#1B2845'}},
-        {'name': 'Cherry Blossom', 'layers': {'lipstick': '#E35D82', 'blush': '#F285A2', 'foundation': '#FCE8E1', 'eyeshadow': '#D48BA8', 'eyeliner': '#5A1A32'}},
       ];
     } else if (targetTone == 'neutral') {
-      return [
+      builtIn = [
         {'name': 'Clean Girl', 'layers': {'lipstick': '#C86D73', 'blush': '#E89296', 'foundation': '#F4D9C6', 'eyeshadow': '#D8B4A0', 'eyeliner': '#6E473B'}},
         {'name': 'Mob Wife Glam', 'layers': {'lipstick': '#73242B', 'blush': '#964B54', 'foundation': '#DCB294', 'eyeshadow': '#47302B', 'eyeliner': '#1A1A1A'}},
         {'name': 'Y2K Grunge', 'layers': {'lipstick': '#5E2420', 'blush': '#8C3B54', 'foundation': '#EBCAB3', 'eyeshadow': '#5E4B4E', 'eyeliner': '#262626'}},
         {'name': 'Natural Neutral', 'layers': {'lipstick': '#C05C67', 'blush': '#B56B60', 'foundation': '#F4D9C6', 'eyeshadow': '#A84A5C', 'eyeliner': '#33333D'}},
-        {'name': 'Soft Rosewood', 'layers': {'lipstick': '#8F2D38', 'blush': '#C46D6E', 'foundation': '#E2B89A', 'eyeshadow': '#8D4E3F', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Everyday MLBB', 'layers': {'lipstick': '#C86D73', 'blush': '#D97E82', 'foundation': '#FAE3D4', 'eyeshadow': '#A66F65', 'eyeliner': '#4A3525'}},
       ];
     } else {
-      return [
+      builtIn = [
         {'name': 'Clean Girl', 'layers': {'lipstick': '#C86D73', 'blush': '#E89296', 'foundation': '#F4D9C6', 'eyeshadow': '#D8B4A0', 'eyeliner': '#6E473B'}},
         {'name': 'Douyin Doll', 'layers': {'lipstick': '#E35D82', 'blush': '#F08CAE', 'foundation': '#FDF0EC', 'eyeshadow': '#E8B4C8', 'eyeliner': '#4A1A4B'}},
         {'name': 'Latina Baddie', 'layers': {'lipstick': '#8C1D18', 'blush': '#A84A38', 'foundation': '#D6A473', 'eyeshadow': '#542A1C', 'eyeliner': '#1A1A1A'}},
         {'name': 'Igari Blush', 'layers': {'lipstick': '#E05A47', 'blush': '#EA6A57', 'foundation': '#F3D6B6', 'eyeshadow': '#C96A50', 'eyeliner': '#5A1A32'}},
         {'name': 'Siren Eyes', 'layers': {'lipstick': '#8E2457', 'blush': '#A83B5E', 'foundation': '#E5B8A8', 'eyeshadow': '#3E4E6C', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Latte Makeup', 'layers': {'lipstick': '#9E5842', 'blush': '#B86A50', 'foundation': '#DCAC80', 'eyeshadow': '#7D4832', 'eyeliner': '#4A3525'}},
       ];
     }
+
+    return [...communityItems, ...builtIn];
   }
 
   @override
@@ -194,12 +208,42 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     WidgetsBinding.instance.addObserver(this);
     final String initCat = (widget.initialCategory ?? 'lipstick').toLowerCase();
     _selectedCategory = _activeMakeupStates.containsKey(initCat) ? initCat : 'lipstick';
-    if (widget.initialColorHex != null) {
+
+    if (widget.initialOpacity != null) {
+      _makeupOpacity = widget.initialOpacity!.clamp(0.1, 1.0);
+    }
+
+    if (widget.initialPresetLayers != null && widget.initialPresetLayers!.isNotEmpty) {
+      widget.initialPresetLayers!.forEach((cat, hex) {
+        final lowerCat = cat.toLowerCase();
+        if (_activeMakeupStates.containsKey(lowerCat)) {
+          _activeMakeupStates[lowerCat] = hex;
+          if (widget.initialPresetPatterns != null && widget.initialPresetPatterns!.containsKey(lowerCat)) {
+            _activeMakeupPatterns[lowerCat] = widget.initialPresetPatterns![lowerCat]!;
+          }
+        }
+      });
+      final firstActiveCat = _activeMakeupStates.entries
+          .firstWhere((e) => e.value != null, orElse: () => const MapEntry('lipstick', null))
+          .key;
+      _selectedCategory = firstActiveCat;
+      _selectedColor = _activeMakeupStates[_selectedCategory];
+    } else if (widget.initialColorHex != null) {
       _selectedColor = widget.initialColorHex;
       _activeMakeupStates[_selectedCategory] = _selectedColor;
     }
+
+    _loadCommunityPresetsForMode();
     _fetchProductsFromBackend();
     _initCameraPermissionAndWebView();
+  }
+
+  Future<void> _loadCommunityPresetsForMode() async {
+    final String mode = _isFreeExperiment ? _experimentMode : widget.undertone;
+    final list = await CommunityPresetService.getSavedPresetsForTryOn(mode);
+    if (mounted) {
+      setState(() => _communitySavedPresets = list);
+    }
   }
 
   @override
@@ -209,8 +253,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     super.dispose();
   }
 
-  /// Menangani saat pengguna langsung keluar/minimize aplikasi tanpa menekan tombol back,
-  /// sehingga engine WebView/kamera tidak freeze saat aplikasi dibuka kembali.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_controller == null) return;
@@ -278,6 +320,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           return item['name'].toString();
         }
       }
+      return colorHex.toUpperCase();
     }
     return palettes.isNotEmpty ? palettes.first['name'].toString() : 'Default Shade';
   }
@@ -442,7 +485,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
   }
 
   // ===========================================================================
-  // FITUR UPLOAD IMAGE TRY-ON DENGAN RULE WAJAH TERLIHAT & MENGHADAP DEPAN
+  // UPLOAD IMAGE TRY-ON
   // ===========================================================================
 
   Future<void> _pickAndValidateUploadImage() async {
@@ -514,36 +557,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              reason,
-              style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.06),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: const [
-                  Text(
-                    'Syarat Foto Try-On:',
-                    style: TextStyle(color: Colors.amberAccent, fontSize: 11.5, fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 4),
-                  Text('• Wajah terlihat jelas & tidak tertutup', style: TextStyle(color: Colors.white70, fontSize: 11)),
-                  Text('• Wajah menghadap lurus ke depan kamera', style: TextStyle(color: Colors.white70, fontSize: 11)),
-                  Text('• Pencahayaan cukup terang', style: TextStyle(color: Colors.white70, fontSize: 11)),
-                ],
-              ),
-            ),
-          ],
+        content: Text(
+          reason,
+          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
@@ -568,7 +584,221 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
   }
 
   // ===========================================================================
-  // FITUR CAPTURE HASIL TRY-ON, REPORT CARD HASIL, DOWNLOAD PDF, & SHARE HASIL
+  // PUBLISH PRESET ATAU REPORT CARD KE COMMUNITY DARI VIRTUAL TRY-ON
+  // ===========================================================================
+
+  List<JsonMap> _buildCurrentBreakdownItems() {
+    final List<JsonMap> items = [];
+    _activeMakeupStates.forEach((cat, colorHex) {
+      if (colorHex != null) {
+        final shadeName = _getCurrentShadeName(cat, colorHex);
+        final patternIdx = _activeMakeupPatterns[cat] ?? 0;
+        final patternLabel = _getPatternLabelFor(cat, patternIdx);
+        final prod = _findProductMatchFor(cat, colorHex);
+        items.add({
+          'category': cat,
+          'color': colorHex,
+          'shade_name': shadeName,
+          'pattern_label': patternLabel,
+          'brand': prod['brand'] ?? '',
+          'product_name': prod['product_name'] ?? '',
+          'price': prod['price'] ?? 0,
+        });
+      }
+    });
+    return items;
+  }
+
+  void _showPublishToCommunityDialog({
+    required String postType, // 'report_card' atau 'preset'
+    Uint8List? capturedImageBytes,
+  }) {
+    final bool hasAnyLayer = _activeMakeupStates.values.any((e) => e != null);
+    if (!hasAnyLayer) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Terapkan minimal 1 warna makeup terlebih dahulu sebelum membagikan.')),
+      );
+      return;
+    }
+
+    final bool isReport = postType == 'report_card';
+    final presetNameCtrl = TextEditingController(
+      text: widget.initialPresetName ?? '',
+    );
+    final descCtrl = TextEditingController();
+    final authorCtrl = TextEditingController();
+    String selectedTargetTone = _isFreeExperiment ? 'all' : widget.undertone.toLowerCase();
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: Colors.white,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: isReport ? const Color(0xFF4A2333) : const Color(0xFFFCE4EC),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isReport ? Icons.receipt_long_rounded : Icons.palette_rounded,
+                      color: isReport ? Colors.amberAccent : const Color(0xFFE91E63),
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isReport ? 'Bagikan Report Card ke Feed' : 'Bagikan Preset ke Community',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isReport
+                          ? 'Kartu hasil Try-On, daftar produk yang dipakai, serta preset look akan tampil di feed Community agar bisa dicoba pengguna lain.'
+                          : 'Racikan warna & pattern makeup kamu akan dibagikan sebagai preset ke Community.',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF7A5C61), height: 1.35),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: presetNameCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: InputDecoration(
+                        labelText: isReport ? 'Judul Look / Nama Preset *' : 'Nama Preset Look *',
+                        hintText: 'Contoh: Warm Sunset Glam',
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: authorCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: InputDecoration(
+                        labelText: 'Nama Kreator (Opsional)',
+                        hintText: 'Kosongkan untuk pakai nama profil',
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: descCtrl,
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        labelText: 'Caption / Catatan Look',
+                        hintText: 'Ceritakan hasil makeup atau tips pemakaiannya...',
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Target Klasifikasi Undertone:',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        {'id': 'all', 'label': 'Semua / Free'},
+                        {'id': 'warm', 'label': 'Warm'},
+                        {'id': 'cool', 'label': 'Cool'},
+                        {'id': 'neutral', 'label': 'Neutral'},
+                      ].map((t) {
+                        final isSel = selectedTargetTone == t['id'];
+                        return ChoiceChip(
+                          label: Text(t['label']!),
+                          selected: isSel,
+                          selectedColor: const Color(0xFFE91E63),
+                          labelStyle: TextStyle(
+                            color: isSel ? Colors.white : const Color(0xFF4A2333),
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          onSelected: (_) => setDialogState(() => selectedTargetTone = t['id']!),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Batal', style: TextStyle(color: Color(0xFF7A5C61))),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFE91E63),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: () async {
+                    await CommunityPresetService.publishPost(
+                      postType: postType,
+                      presetName: presetNameCtrl.text,
+                      description: descCtrl.text,
+                      targetUndertone: selectedTargetTone,
+                      activeLayers: _activeMakeupStates,
+                      activePatterns: _activeMakeupPatterns,
+                      opacity: _makeupOpacity,
+                      breakdownItems: isReport ? _buildCurrentBreakdownItems() : const [],
+                      snapshotBytes: capturedImageBytes,
+                      customAuthorName: authorCtrl.text,
+                    );
+                    await _loadCommunityPresetsForMode();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: const Color(0xFF4A2333),
+                          content: Text(
+                            isReport
+                                ? 'Report Card & preset berhasil dibagikan ke feed Community! ✨'
+                                : 'Preset berhasil dibagikan ke Community! ✨',
+                          ),
+                          action: SnackBarAction(
+                            label: 'Buka Feed',
+                            textColor: Colors.amberAccent,
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const CommunityScreen()),
+                              );
+                            },
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.publish_rounded, size: 17),
+                  label: const Text('Publikasikan', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ===========================================================================
+  // CAPTURE HASIL TRY-ON & REPORT CARD
   // ===========================================================================
 
   Future<void> _captureTryOnAndShowReportCard() async {
@@ -718,7 +948,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  // Header Brand ToneMatch di dalam Report Card
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                     decoration: const BoxDecoration(
@@ -754,13 +983,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                       ],
                                     ),
                                   ),
-
-                                  // Preview Foto Hasil Capture Try-On
                                   Stack(
                                     children: [
                                       Container(
                                         width: double.infinity,
-                                        height: 310,
+                                        height: 300,
                                         color: const Color(0xFF1A1417),
                                         child: capturedImageBytes != null && capturedImageBytes.isNotEmpty
                                             ? Image.memory(
@@ -830,8 +1057,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                       ),
                                     ],
                                   ),
-
-                                  // Rincian Makeup & Produk
                                   Padding(
                                     padding: const EdgeInsets.all(16),
                                     child: Column(
@@ -941,7 +1166,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                               ),
                                             );
                                           }),
-
                                         if (usedItems.isNotEmpty) ...[
                                           const Divider(height: 20, color: Color(0xFFF8BBD0)),
                                           Row(
@@ -976,7 +1200,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                         ),
                       ),
 
-                      // Tombol Aksi di Bawah Modal: Download PDF & Share Report Card
+                      // Tombol Aksi di Bawah Modal Report Card:
+                      // 1. Bagikan Report Card ke Feed Community (beserta preset)
+                      // 2. Download PDF & Share Eksternal
                       Container(
                         padding: EdgeInsets.fromLTRB(
                           18,
@@ -994,85 +1220,144 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             ),
                           ],
                         ),
-                        child: Row(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF4A2333),
-                                  side: const BorderSide(color: Color(0xFF4A2333), width: 1.4),
-                                  padding: const EdgeInsets.symmetric(vertical: 13),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                ),
-                                onPressed: isDownloadingPdf
-                                    ? null
-                                    : () async {
-                                        setModalState(() => isDownloadingPdf = true);
-                                        final String? resultPath = await _downloadReportCardAsPdf();
-                                        if (modalContext.mounted) {
-                                          setModalState(() => isDownloadingPdf = false);
-                                          if (resultPath != null) {
-                                            final fileName = resultPath.split('/').last;
-                                            showInsideModalBanner(
-                                              'PDF berhasil disimpan: $fileName',
-                                              filePath: resultPath,
-                                            );
-                                          } else {
-                                            showInsideModalBanner(
-                                              'Gagal menyimpan file PDF Report Card',
-                                              isError: true,
-                                            );
-                                          }
-                                        }
-                                      },
-                                icon: isDownloadingPdf
-                                    ? const SizedBox(
-                                        width: 15,
-                                        height: 15,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF4A2333)),
-                                      )
-                                    : const Icon(Icons.picture_as_pdf_rounded, size: 18),
-                                label: Text(
-                                  isDownloadingPdf ? 'Menyimpan...' : 'Download PDF',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFFE91E63),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 13),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                ),
-                                onPressed: isSharing
-                                    ? null
-                                    : () async {
-                                        setModalState(() => isSharing = true);
-                                        await _shareReportCardImage(
-                                          displayTone,
-                                          usedItems,
-                                          totalEstimatedPrice,
-                                          onStatusBanner: (msg) => showInsideModalBanner(msg),
+                            if (usedItems.isNotEmpty) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    flex: 3,
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF4A2333),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 11),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.pop(modalContext);
+                                        _showPublishToCommunityDialog(
+                                          postType: 'report_card',
+                                          capturedImageBytes: capturedImageBytes,
                                         );
-                                        if (modalContext.mounted) {
-                                          setModalState(() => isSharing = false);
-                                        }
                                       },
-                                icon: isSharing
-                                    ? const SizedBox(
-                                        width: 15,
-                                        height: 15,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                      )
-                                    : const Icon(Icons.share_rounded, size: 18),
-                                label: Text(
-                                  isSharing ? 'Menyiapkan...' : 'Share Hasil',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
-                                ),
+                                      icon: const Icon(Icons.receipt_long_rounded, size: 17, color: Colors.amberAccent),
+                                      label: const Text(
+                                        'Share Report Card',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    flex: 2,
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFE91E63),
+                                        side: const BorderSide(color: Color(0xFFE91E63), width: 1.3),
+                                        padding: const EdgeInsets.symmetric(vertical: 11),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.pop(modalContext);
+                                        _showPublishToCommunityDialog(
+                                          postType: 'preset',
+                                          capturedImageBytes: capturedImageBytes,
+                                        );
+                                      },
+                                      icon: const Icon(Icons.palette_outlined, size: 16),
+                                      label: const Text(
+                                        'Preset Saja',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: 8),
+                            ],
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF4A2333),
+                                      side: const BorderSide(color: Color(0xFF4A2333), width: 1.4),
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    ),
+                                    onPressed: isDownloadingPdf
+                                        ? null
+                                        : () async {
+                                            setModalState(() => isDownloadingPdf = true);
+                                            final String? resultPath = await _downloadReportCardAsPdf();
+                                            if (modalContext.mounted) {
+                                              setModalState(() => isDownloadingPdf = false);
+                                              if (resultPath != null) {
+                                                final fileName = resultPath.split('/').last;
+                                                showInsideModalBanner(
+                                                  'PDF berhasil disimpan: $fileName',
+                                                  filePath: resultPath,
+                                                );
+                                              } else {
+                                                showInsideModalBanner(
+                                                  'Gagal menyimpan file PDF Report Card',
+                                                  isError: true,
+                                                );
+                                              }
+                                            }
+                                          },
+                                    icon: isDownloadingPdf
+                                        ? const SizedBox(
+                                            width: 15,
+                                            height: 15,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF4A2333)),
+                                          )
+                                        : const Icon(Icons.picture_as_pdf_rounded, size: 17),
+                                    label: Text(
+                                      isDownloadingPdf ? 'Menyimpan...' : 'Download PDF',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFFE91E63),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(vertical: 11),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    ),
+                                    onPressed: isSharing
+                                        ? null
+                                        : () async {
+                                            setModalState(() => isSharing = true);
+                                            await _shareReportCardImage(
+                                              displayTone,
+                                              usedItems,
+                                              totalEstimatedPrice,
+                                              onStatusBanner: (msg) => showInsideModalBanner(msg),
+                                            );
+                                            if (modalContext.mounted) {
+                                              setModalState(() => isSharing = false);
+                                            }
+                                          },
+                                    icon: isSharing
+                                        ? const SizedBox(
+                                            width: 15,
+                                            height: 15,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                          )
+                                        : const Icon(Icons.share_rounded, size: 17),
+                                    label: Text(
+                                      isSharing ? 'Menyiapkan...' : 'Share Eksternal',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -1364,10 +1649,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       await launchUrl(waUri, mode: LaunchMode.externalApplication);
     } catch (_) {}
   }
-
-  // ===========================================================================
-  // DETAIL PRODUK AKTIF & DETAIL SATU PRODUK
-  // ===========================================================================
 
   void _showAllActiveProducts() {
     final List<JsonMap> activeItems = [];
@@ -1753,59 +2034,26 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           {'name': 'Warm Alabaster', 'hex': '#FBF0D9'},
           {'name': 'Warm Porcelain', 'hex': '#F7E1C6'},
           {'name': 'Warm Ivory', 'hex': '#F3D6B6'},
-          {'name': 'Golden Butter', 'hex': '#EDD0AA'},
-          {'name': 'Warm Vanilla', 'hex': '#E9C49B'},
           {'name': 'Golden Beige', 'hex': '#E5B88B'},
-          {'name': 'Sunlit Sand', 'hex': '#DCAC80'},
           {'name': 'Honey Ochre', 'hex': '#D6A473'},
-          {'name': 'Warm Honey', 'hex': '#D19C67'},
-          {'name': 'Golden Amber', 'hex': '#C68A53'},
           {'name': 'Warm Tan', 'hex': '#B87D4B'},
-          {'name': 'Toasted Bronze', 'hex': '#A66D3F'},
         ];
       } else if (effectiveTone == 'cool') {
         return [
           {'name': 'Pearl Ivory', 'hex': '#FDF0EC'},
           {'name': 'Cool Alabaster', 'hex': '#FCE8E1'},
           {'name': 'Porcelain Rose', 'hex': '#F7DFD4'},
-          {'name': 'Pink Petal', 'hex': '#F2D2C4'},
           {'name': 'Cool Vanilla', 'hex': '#ECC4B2'},
           {'name': 'Shell Beige', 'hex': '#E5B8A8'},
-          {'name': 'Rose Beige', 'hex': '#D8A590'},
-          {'name': 'Fawn Rose', 'hex': '#CA947F'},
-          {'name': 'Cool Almond', 'hex': '#BC846E'},
           {'name': 'Rose Cocoa', 'hex': '#A36B56'},
-          {'name': 'Deep Espresso', 'hex': '#8C5642'},
         ];
-      } else if (effectiveTone == 'neutral') {
+      } else {
         return [
           {'name': 'Cloud Ivory', 'hex': '#FCF0E6'},
           {'name': 'Pure Linen', 'hex': '#FAE3D4'},
           {'name': 'Natural Ivory', 'hex': '#F4D9C6'},
-          {'name': 'Soft Buff', 'hex': '#EBCAB3'},
           {'name': 'Neutral Beige', 'hex': '#E2B89A'},
-          {'name': 'Cashew Nude', 'hex': '#DCB294'},
           {'name': 'Medium Sand', 'hex': '#CCA07C'},
-          {'name': 'Toasted Hazelnut', 'hex': '#BE8F6B'},
-          {'name': 'Neutral Caramel', 'hex': '#B07F59'},
-          {'name': 'Rich Pecan', 'hex': '#996845'},
-          {'name': 'Deep Walnut', 'hex': '#73482D'},
-        ];
-      } else {
-        return [
-          {'name': 'Pearl Ivory', 'hex': '#FDF0EC'},
-          {'name': 'Warm Alabaster', 'hex': '#FBF0D9'},
-          {'name': 'Pure Linen', 'hex': '#FAE3D4'},
-          {'name': 'Warm Ivory', 'hex': '#F3D6B6'},
-          {'name': 'Porcelain Rose', 'hex': '#F7DFD4'},
-          {'name': 'Natural Ivory', 'hex': '#F4D9C6'},
-          {'name': 'Golden Beige', 'hex': '#E5B88B'},
-          {'name': 'Cool Vanilla', 'hex': '#ECC4B2'},
-          {'name': 'Neutral Beige', 'hex': '#E2B89A'},
-          {'name': 'Warm Honey', 'hex': '#D19C67'},
-          {'name': 'Rose Beige', 'hex': '#D8A590'},
-          {'name': 'Medium Sand', 'hex': '#CCA07C'},
-          {'name': 'Warm Tan', 'hex': '#B87D4B'},
           {'name': 'Rich Pecan', 'hex': '#996845'},
         ];
       }
@@ -1818,12 +2066,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         {'name': 'Espresso', 'hex': '#4A3525'},
         {'name': 'Cocoa Brown', 'hex': '#5C3A21'},
         {'name': 'Warm Taupe', 'hex': '#6E473B'},
-        {'name': 'Bronze Copper', 'hex': '#8C5230'},
-        {'name': 'Charcoal', 'hex': '#33333D'},
         {'name': 'Burgundy', 'hex': '#5A1A32'},
-        {'name': 'Deep Plum', 'hex': '#4A1A4B'},
         {'name': 'Midnight Navy', 'hex': '#1B2845'},
-        {'name': 'Forest Emerald', 'hex': '#1E3F2D'},
       ];
     }
 
@@ -1831,53 +2075,26 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       if (effectiveTone == 'warm') {
         return [
           {'name': 'Champagne Gold', 'hex': '#E5C39C'},
-          {'name': 'Sunlit Amber', 'hex': '#E0A96D'},
           {'name': 'Peach Shimmer', 'hex': '#E28B6B'},
-          {'name': 'Honey Mustard', 'hex': '#C68B59'},
-          {'name': 'Warm Bronze', 'hex': '#B56B45'},
           {'name': 'Copper Penny', 'hex': '#AD5D3B'},
           {'name': 'Cinnamon Spice', 'hex': '#B55239'},
-          {'name': 'Terracotta Clay', 'hex': '#9E4732'},
-          {'name': 'Warm Mocha', 'hex': '#7D3522'},
           {'name': 'Dark Espresso', 'hex': '#542A1C'},
         ];
       } else if (effectiveTone == 'cool') {
         return [
-          {'name': 'Frosty Pearl', 'hex': '#F2E6EE'},
           {'name': 'Icy Pink', 'hex': '#E8B4C8'},
           {'name': 'Rose Quartz', 'hex': '#D48BA8'},
-          {'name': 'Ballet Mauve', 'hex': '#B5728D'},
-          {'name': 'Cool Lilac', 'hex': '#9B59B6'},
-          {'name': 'Dusty Lavender', 'hex': '#8E6A9E'},
           {'name': 'Amethyst', 'hex': '#8E44AD'},
-          {'name': 'Berry Wine', 'hex': '#7A284B'},
           {'name': 'Ocean Twilight', 'hex': '#3E4E6C'},
           {'name': 'Midnight Berry', 'hex': '#3D1430'},
         ];
-      } else if (effectiveTone == 'neutral') {
+      } else {
         return [
-          {'name': 'Ivory Satin', 'hex': '#EBDDD4'},
           {'name': 'Soft Cashmere', 'hex': '#D8B4A0'},
-          {'name': 'Champagne Rose', 'hex': '#D9A99A'},
-          {'name': 'Nude Rose', 'hex': '#C48B84'},
           {'name': 'Taupe Silk', 'hex': '#A66F65'},
           {'name': 'Rosewood', 'hex': '#A84A5C'},
           {'name': 'Choco Latte', 'hex': '#8D4E3F'},
-          {'name': 'Velvet Cocoa', 'hex': '#6E453B'},
           {'name': 'Dark Truffle', 'hex': '#47302B'},
-        ];
-      } else {
-        return [
-          {'name': 'Champagne Gold', 'hex': '#E5C39C'},
-          {'name': 'Icy Pink', 'hex': '#E8B4C8'},
-          {'name': 'Soft Cashmere', 'hex': '#D8B4A0'},
-          {'name': 'Peach Shimmer', 'hex': '#E28B6B'},
-          {'name': 'Cool Lilac', 'hex': '#9B59B6'},
-          {'name': 'Nude Rose', 'hex': '#C48B84'},
-          {'name': 'Cinnamon Spice', 'hex': '#B55239'},
-          {'name': 'Berry Wine', 'hex': '#7A284B'},
-          {'name': 'Choco Latte', 'hex': '#8D4E3F'},
-          {'name': 'Terracotta', 'hex': '#9E4732'},
         ];
       }
     }
@@ -1887,105 +2104,55 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         return [
           {'name': 'Apricot Nectar', 'hex': '#F48B72'},
           {'name': 'Peach Coral', 'hex': '#E05A47'},
-          {'name': 'Tangerine Pop', 'hex': '#E86842'},
           {'name': 'Coral Reef', 'hex': '#EA6A57'},
-          {'name': 'Honey Peach', 'hex': '#E08A68'},
           {'name': 'Sunlit Terracotta', 'hex': '#D96B43'},
-          {'name': 'Cinnamon Flush', 'hex': '#B83B2A'},
-          {'name': 'Golden Bronze', 'hex': '#C67B5C'},
           {'name': 'Spiced Chai', 'hex': '#A84A38'},
         ];
       } else if (effectiveTone == 'cool') {
         return [
-          {'name': 'Sakura Pink', 'hex': '#F7A1BA'},
           {'name': 'Baby Doll Pink', 'hex': '#F285A2'},
           {'name': 'Icy Petals', 'hex': '#F08CAE'},
-          {'name': 'Cotton Candy', 'hex': '#E06C9F'},
           {'name': 'Mauve Pink', 'hex': '#C85A7C'},
-          {'name': 'Rose Berry', 'hex': '#B95C82'},
           {'name': 'Fuchsia Flush', 'hex': '#D81B60'},
           {'name': 'Plum Sorbet', 'hex': '#A83B5E'},
-          {'name': 'Sangria Wine', 'hex': '#7A1C4B'},
-        ];
-      } else if (effectiveTone == 'neutral') {
-        return [
-          {'name': 'Cashmere Pink', 'hex': '#E89296'},
-          {'name': 'Soft Peony', 'hex': '#E2726E'},
-          {'name': 'Blushing Nude', 'hex': '#D97E82'},
-          {'name': 'Tea Rose', 'hex': '#CF767E'},
-          {'name': 'Dusty Rose', 'hex': '#C05C67'},
-          {'name': 'Classic Nude', 'hex': '#B56B60'},
-          {'name': 'Soft Mauve', 'hex': '#A84A5C'},
-          {'name': 'Desert Rose', 'hex': '#964B54'},
         ];
       } else {
         return [
-          {'name': 'Apricot Nectar', 'hex': '#F48B72'},
-          {'name': 'Baby Doll Pink', 'hex': '#F285A2'},
-          {'name': 'Soft Peony', 'hex': '#E2726E'},
-          {'name': 'Peach Coral', 'hex': '#E05A47'},
-          {'name': 'Mauve Pink', 'hex': '#C85A7C'},
+          {'name': 'Cashmere Pink', 'hex': '#E89296'},
+          {'name': 'Blushing Nude', 'hex': '#D97E82'},
           {'name': 'Dusty Rose', 'hex': '#C05C67'},
-          {'name': 'Sunlit Terracotta', 'hex': '#D96B43'},
-          {'name': 'Fuchsia Flush', 'hex': '#D81B60'},
           {'name': 'Classic Nude', 'hex': '#B56B60'},
+          {'name': 'Desert Rose', 'hex': '#964B54'},
         ];
       }
     }
 
     if (effectiveTone == 'warm') {
       return [
-        {'name': 'Apricot Nude', 'hex': '#F48B72'},
         {'name': 'Peachy Nude', 'hex': '#F27961'},
         {'name': 'Peach Coral', 'hex': '#E05A47'},
         {'name': 'Papaya Punch', 'hex': '#E8523A'},
-        {'name': 'Warm Nude', 'hex': '#C67B5C'},
         {'name': 'Caramel Latte', 'hex': '#B86A50'},
-        {'name': 'Cinnamon', 'hex': '#B55239'},
         {'name': 'Terracotta', 'hex': '#B83B2A'},
-        {'name': 'Spiced Brick', 'hex': '#9E2A2B'},
         {'name': 'Chili Pepper', 'hex': '#8C1D18'},
       ];
     } else if (effectiveTone == 'cool') {
       return [
-        {'name': 'Ballet Slipper', 'hex': '#F08CAE'},
         {'name': 'Cherry Blossom', 'hex': '#E35D82'},
         {'name': 'Rosy Pink', 'hex': '#D94E78'},
         {'name': 'Mauve Pink', 'hex': '#C85A7C'},
-        {'name': 'Fuchsia Pop', 'hex': '#D81B60'},
         {'name': 'Berry Rose', 'hex': '#B4002E'},
-        {'name': 'Cranberry Crush', 'hex': '#9E143B'},
         {'name': 'Plum Velvet', 'hex': '#8E2457'},
-        {'name': 'Deep Wine', 'hex': '#6B0F2B'},
         {'name': 'Vampy Maroon', 'hex': '#590822'},
       ];
-    } else if (effectiveTone == 'neutral') {
+    } else {
       return [
-        {'name': 'Nude Cashmere', 'hex': '#D98284'},
-        {'name': 'Tea Rose', 'hex': '#D47A7E'},
         {'name': 'Blush Petal', 'hex': '#C86D73'},
         {'name': 'Dusty Rose', 'hex': '#C05C67'},
         {'name': 'Classic Nude', 'hex': '#B56B60'},
         {'name': 'Soft Mauve', 'hex': '#A84A5C'},
-        {'name': 'Coral Crush', 'hex': '#D9534F'},
         {'name': 'Rosewood', 'hex': '#8F2D38'},
-        {'name': 'Mocha Truffle', 'hex': '#7A3E37'},
         {'name': 'Brick Velvet', 'hex': '#73242B'},
-      ];
-    } else {
-      return [
-        {'name': 'Peachy Nude', 'hex': '#F27961'},
-        {'name': 'Cherry Blossom', 'hex': '#E35D82'},
-        {'name': 'Blush Petal', 'hex': '#C86D73'},
-        {'name': 'Peach Coral', 'hex': '#E05A47'},
-        {'name': 'Mauve Pink', 'hex': '#C85A7C'},
-        {'name': 'Classic Nude', 'hex': '#B56B60'},
-        {'name': 'Caramel Latte', 'hex': '#B86A50'},
-        {'name': 'Berry Rose', 'hex': '#B4002E'},
-        {'name': 'Rosewood', 'hex': '#8F2D38'},
-        {'name': 'Terracotta', 'hex': '#B83B2A'},
-        {'name': 'Plum Velvet', 'hex': '#8E2457'},
-        {'name': 'Deep Wine', 'hex': '#6B0F2B'},
       ];
     }
   }
@@ -2020,7 +2187,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
             if (mounted) {
               setState(() => _isEngineLoading = false);
             }
-            if (widget.initialColorHex != null) {
+            if (_activeMakeupStates.values.any((e) => e != null)) {
               _syncLayersToSdk();
             } else {
               _controller?.runJavaScript("if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
@@ -2069,7 +2236,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           } else if (msg.startsWith('PATTERNS:')) {
             try {
               final rawJson = msg.substring('PATTERNS:'.length);
-              final decoded = json.decode(rawJson) as Map<String, dynamic>;
+              final decoded = json.decode(rawJson) as JsonMap;
               if (mounted) {
                 setState(() {
                   decoded.forEach((catKey, listVal) {
@@ -2230,11 +2397,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               window.ToneMatchChannel.postMessage('PATTERNS:' + JSON.stringify(data));
             }
           })
-          .catch(function(err) {
-            console.log('Fetch patterns.json error:', err);
-          });
+          .catch(function(err) {});
 
-        // Helper menggambar foto dengan center-crop presisi agar rasio aspek identik dengan stream kamera SDK
         function drawImageCoverAligned(ctx, img, targetW, targetH) {
           var imgRatio = img.width / img.height;
           var targetRatio = targetW / targetH;
@@ -2251,123 +2415,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, targetW, targetH);
         }
 
-        // =====================================================================
-        // VALIDASI & APPLY UPLOADED IMAGE (RULE: WAJAH TERLIHAT & MENGHADAP DEPAN)
-        // =====================================================================
         window.validateAndApplyUploadedImage = function(dataUrl) {
           var img = new Image();
           img.crossOrigin = 'anonymous';
           img.onload = async function() {
             try {
-              var faceValid = false;
-
-              if ('FaceDetector' in window) {
-                try {
-                  var detector = new window.FaceDetector({ fastMode: false, maxDetectedFaces: 3 });
-                  var faces = await detector.detect(img);
-                  if (!faces || faces.length === 0) {
-                    if (window.ToneMatchChannel) {
-                      window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Wajah tidak ditemukan di dalam foto. Gunakan foto close-up wajah yang jelas.');
-                    }
-                    return;
-                  }
-                  var face = faces[0];
-                  var box = face.boundingBox;
-                  var faceRatio = (box.width * box.height) / (img.width * img.height);
-                  if (faceRatio < 0.03) {
-                    if (window.ToneMatchChannel) {
-                      window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Ukuran wajah terlalu kecil/jauh. Gunakan foto wajah yang lebih dekat ke kamera.');
-                    }
-                    return;
-                  }
-
-                  if (face.landmarks && face.landmarks.length >= 2) {
-                    var eyes = face.landmarks.filter(function(l) { return l.type === 'eye'; });
-                    var nose = face.landmarks.find(function(l) { return l.type === 'nose'; });
-                    if (eyes.length < 2) {
-                      if (window.ToneMatchChannel) {
-                        window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Kedua mata harus terlihat jelas dan wajah tidak boleh menyamping.');
-                      }
-                      return;
-                    }
-                    var leftEye = eyes[0].locations[0];
-                    var rightEye = eyes[1].locations[0];
-                    var eyeMidX = (leftEye.x + rightEye.x) / 2;
-                    var eyeDist = Math.abs(rightEye.x - leftEye.x);
-                    var eyeDy = Math.abs(rightEye.y - leftEye.y);
-
-                    if (eyeDist > 0 && (eyeDy / eyeDist) > 0.25) {
-                      if (window.ToneMatchChannel) {
-                        window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Posisi kepala terlalu miring. Pastikan kepala tegak menghadap depan.');
-                      }
-                      return;
-                    }
-                    if (nose && eyeDist > 0) {
-                      var noseX = nose.locations[0].x;
-                      var yawOffset = Math.abs(noseX - eyeMidX) / eyeDist;
-                      if (yawOffset > 0.24) {
-                        if (window.ToneMatchChannel) {
-                          window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Wajah terdeteksi menoleh ke samping. Pastikan wajah menghadap lurus ke depan kamera.');
-                        }
-                        return;
-                      }
-                    }
-                  }
-                  faceValid = true;
-                } catch (fdErr) {
-                  console.log('FaceDetector error fallback:', fdErr);
-                }
-              }
-
-              if (!faceValid) {
-                var testCanvas = document.createElement('canvas');
-                var tw = 240;
-                var th = Math.round((img.height / img.width) * tw);
-                testCanvas.width = tw;
-                testCanvas.height = th;
-                var tctx = testCanvas.getContext('2d');
-                tctx.drawImage(img, 0, 0, tw, th);
-                var imgData = tctx.getImageData(0, 0, tw, th).data;
-
-                var leftSkin = 0, rightSkin = 0, centerSkin = 0, totalCenter = 0;
-                var xStart = Math.floor(tw * 0.22);
-                var xEnd = Math.floor(tw * 0.78);
-                var yStart = Math.floor(th * 0.15);
-                var yEnd = Math.floor(th * 0.85);
-                var midX = Math.floor(tw * 0.5);
-
-                for (var y = yStart; y < yEnd; y++) {
-                  for (var x = xStart; x < xEnd; x++) {
-                    var idx = (y * tw + x) * 4;
-                    var r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
-                    totalCenter++;
-                    var isSkin = (r > 65 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 10);
-                    if (isSkin) {
-                      centerSkin++;
-                      if (x < midX) leftSkin++; else rightSkin++;
-                    }
-                  }
-                }
-
-                var skinCoverage = centerSkin / Math.max(1, totalCenter);
-                var symmetryRatio = Math.min(leftSkin, rightSkin) / Math.max(1, Math.max(leftSkin, rightSkin));
-
-                if (skinCoverage < 0.14) {
-                  if (window.ToneMatchChannel) {
-                    window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Wajah tidak terlihat jelas pada bagian tengah foto. Pastikan wajah berada di tengah & cukup terang.');
-                  }
-                  return;
-                }
-                if (symmetryRatio < 0.48) {
-                  if (window.ToneMatchChannel) {
-                    window.ToneMatchChannel.postMessage('UPLOAD_FAIL:Posisi wajah tidak simetris / tidak menghadap lurus ke depan kamera.');
-                  }
-                  return;
-                }
-                faceValid = true;
-              }
-
-              // Samakan resolusi canvas foto dengan resolusi stream video kamera aktif agar koordinat AR makeup 100% align
               var videos = document.querySelectorAll('video');
               var targetW = 720;
               var targetH = 1280;
@@ -2434,7 +2486,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           img.src = dataUrl;
         };
 
-        // Memulihkan stream kamera live secara aman tanpa freeze saat keluar dari mode upload foto
         window.restoreLiveCameraMode = async function() {
           window.__isUploadedMode = false;
           window.__isCameraMirrored = true;
@@ -2467,15 +2518,12 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 vid.__origSrcObject = freshStream;
                 vid.srcObject = freshStream;
                 await vid.play();
-              } catch (camErr) {
-                console.log('Re-acquire camera error:', camErr);
-              }
+              } catch (camErr) {}
             }
           }
           window.applyCameraOrientation();
         };
 
-        // Menangani lifecycle aplikasi saat minimize / resume agar WebGL & kamera tidak freeze
         window.onAppBackgrounded = function() {
           if (window.__uploadLoopTimer) {
             clearInterval(window.__uploadLoopTimer);
@@ -2510,9 +2558,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           }
         };
 
-        // =====================================================================
-        // CAPTURE SNAPSHOT (KAMERA LIVE MAUPUN UPLOADED IMAGE + MAKEUP AR)
-        // =====================================================================
         window.captureTryOnSnapshot = function() {
           requestAnimationFrame(function() {
             setTimeout(function() {
@@ -2600,28 +2645,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               if (typeof window.mk.resetReshape === 'function') window.mk.resetReshape();
               if (typeof window.mk.clearShape === 'function') window.mk.clearShape();
               if (typeof window.mk.setShape === 'function') window.mk.setShape({});
-            }
-            var btns = document.querySelectorAll('button, [role="tab"], [role="button"]');
-            for (var i = 0; i < btns.length; i++) {
-              var txt = (btns[i].textContent || '').trim().toLowerCase();
-              if (txt === 'shape' || txt === 'reshape' || txt === 'face shape' || txt === 'morph' || txt === 'beauty') {
-                btns[i].click();
-                var resetBtns = document.querySelectorAll('button');
-                for (var j = 0; j < resetBtns.length; j++) {
-                  var rt = (resetBtns[j].textContent || '').trim().toLowerCase();
-                  if (rt.includes('reset') || rt.includes('default') || rt.includes('clear') || rt === '0') {
-                    resetBtns[j].click();
-                  }
-                }
-                var sliders = document.querySelectorAll('input[type="range"]');
-                for (var s = 0; s < sliders.length; s++) {
-                  if (sliders[s].value !== '0') {
-                    sliders[s].value = '0';
-                    sliders[s].dispatchEvent(new Event('input', { bubbles: true }));
-                    sliders[s].dispatchEvent(new Event('change', { bubbles: true }));
-                  }
-                }
-              }
             }
           } catch (e) {}
         };
@@ -2720,12 +2743,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 canvases[c2].style.setProperty('opacity', '1', 'important');
                 canvases[c2].style.setProperty('z-index', '3', 'important');
               }
-            } else {
-              if (isBefore) {
-                window.clearToneMatchMakeup();
-              } else if (activeList) {
-                window.syncAndApplyLayers(activeList, 0.80);
-              }
             }
           } catch (e) {}
         };
@@ -2799,7 +2816,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         setTimeout(function() {
           window.applyCameraOrientation();
           window.disableFaceReshape();
-          window.clearToneMatchMakeup();
           if (window.ToneMatchChannel) {
             window.ToneMatchChannel.postMessage('READY');
           }
@@ -2907,13 +2923,26 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     _syncLayersToSdk();
   }
 
-  void _applyTemplate(JsonMap templateLayers) {
+  void _applyTemplate(JsonMap templateItem) {
+    final JsonMap templateLayers = JsonMap.from(templateItem['layers'] as Map);
+    final JsonMap? templatePatterns =
+        templateItem['patterns'] is Map ? JsonMap.from(templateItem['patterns'] as Map) : null;
+    final double? templateOpacity =
+        templateItem['opacity'] != null ? double.tryParse(templateItem['opacity'].toString()) : null;
+
     setState(() {
+      _activeMakeupStates.updateAll((key, value) => null);
       templateLayers.forEach((cat, hex) {
         if (_activeMakeupStates.containsKey(cat)) {
           _activeMakeupStates[cat] = hex.toString();
+          if (templatePatterns != null && templatePatterns.containsKey(cat)) {
+            _activeMakeupPatterns[cat] = int.tryParse(templatePatterns[cat].toString()) ?? 0;
+          }
         }
       });
+      if (templateOpacity != null) {
+        _makeupOpacity = templateOpacity.clamp(0.1, 1.0);
+      }
       if (_activeMakeupStates.containsKey(_selectedCategory)) {
         _selectedColor = _activeMakeupStates[_selectedCategory];
       }
@@ -2959,7 +2988,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          // Kamera & WebView AR
           if (_isPermissionGranted && _controller != null)
             Positioned.fill(
               child: WebViewWidget(controller: _controller!),
@@ -2989,7 +3017,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ),
             ),
 
-          // Efek Flash Kamera saat Capture
           if (_showFlashEffect)
             Positioned.fill(
               child: IgnorePointer(
@@ -2997,7 +3024,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ),
             ),
 
-          // Overlay Loading Validasi Wajah saat Upload Image
           if (_isValidatingUpload)
             Container(
               color: Colors.black87,
@@ -3060,7 +3086,19 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
+                  _buildCircleIconBtn(
+                    icon: Icons.groups_rounded,
+                    color: Colors.amberAccent,
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const CommunityScreen()),
+                      );
+                      _loadCommunityPresetsForMode();
+                    },
+                  ),
+                  const SizedBox(width: 6),
                   _buildCircleIconBtn(
                     icon: Icons.add_photo_alternate_outlined,
                     color: _isUploadedImageMode ? Colors.amberAccent : Colors.white,
@@ -3092,7 +3130,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
             ),
           ),
 
-          // BANNER MODE UPLOADED IMAGE (Opsi kembali ke Kamera Live)
           if (_isUploadedImageMode && !_isComparingBefore)
             Positioned(
               top: MediaQuery.of(context).padding.top + 62,
@@ -3128,7 +3165,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ),
             ),
 
-          // BADGE MODE BEFORE
           if (_isComparingBefore)
             Positioned(
               top: MediaQuery.of(context).padding.top + 64,
@@ -3155,7 +3191,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ),
             ),
 
-          // PANEL KONTROL MINIMALIS DI BAWAH
           if (!_isEngineLoading)
             Align(
               alignment: Alignment.bottomCenter,
@@ -3163,6 +3198,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // Bar Aksi Cepat saat Makeup Aktif: Reset, Bagikan Preset ke Community, & Compare
                     if (hasAnyActiveMakeup)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -3172,9 +3208,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             GestureDetector(
                               onTap: _clearAllMakeup,
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                                 decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.55),
+                                  color: Colors.black.withOpacity(0.6),
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(color: Colors.white24),
                                 ),
@@ -3182,10 +3218,32 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                   mainAxisSize: MainAxisSize.min,
                                   children: const [
                                     Icon(Icons.refresh_rounded, size: 14, color: Colors.white),
-                                    SizedBox(width: 5),
+                                    SizedBox(width: 4),
                                     Text(
                                       'Reset',
                                       style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () => _showPublishToCommunityDialog(postType: 'preset'),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE91E63).withOpacity(0.92),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: Colors.white30),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: const [
+                                    Icon(Icons.ios_share_rounded, size: 14, color: Colors.white),
+                                    SizedBox(width: 5),
+                                    Text(
+                                      'Bagikan Preset',
+                                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                                     ),
                                   ],
                                 ),
@@ -3196,11 +3254,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                               onLongPressStart: (_) => _setBeforeComparison(true),
                               onLongPressEnd: (_) => _setBeforeComparison(false),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                                 decoration: BoxDecoration(
                                   color: _isComparingBefore
                                       ? Colors.amberAccent
-                                      : Colors.black.withOpacity(0.55),
+                                      : Colors.black.withOpacity(0.6),
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
                                     color: _isComparingBefore ? Colors.amberAccent : Colors.white24,
@@ -3214,7 +3272,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                       size: 14,
                                       color: _isComparingBefore ? Colors.black : Colors.white,
                                     ),
-                                    const SizedBox(width: 5),
+                                    const SizedBox(width: 4),
                                     Text(
                                       'Compare',
                                       style: TextStyle(
@@ -3231,7 +3289,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                         ),
                       ),
 
-                    // Kartu Panel Kontrol
                     Container(
                       margin: const EdgeInsets.fromLTRB(12, 2, 12, 10),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -3285,8 +3342,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
                           if (_isPanelExpanded) ...[
                             const SizedBox(height: 8),
-
-                            // 1. Tab Kategori Minimalis
                             SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: Row(
@@ -3343,7 +3398,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             ),
                             const SizedBox(height: 10),
 
-                            // 2. Pilihan Pattern Asli dari SDK
                             SizedBox(
                               height: 32,
                               child: ListView.builder(
@@ -3404,7 +3458,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             ),
                             const SizedBox(height: 10),
 
-                            // 3. Pilihan Warna (Swatches Minimalis)
                             SizedBox(
                               height: 50,
                               child: ListView.builder(
@@ -3459,7 +3512,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             ),
                             const SizedBox(height: 6),
 
-                            // 4. Slider Opacity + Tombol Return Default (80%)
                             Row(
                               children: [
                                 const Text(
@@ -3539,7 +3591,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                               ],
                             ),
 
-                            // 5. Mode Free Experiment & Preset (Ringkas)
                             if (_isFreeExperiment) ...[
                               const SizedBox(height: 4),
                               SingleChildScrollView(
@@ -3572,7 +3623,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
                             const SizedBox(height: 6),
 
-                            // 6. Preset Look Instan
                             SizedBox(
                               height: 26,
                               child: ListView.builder(
@@ -3580,19 +3630,30 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                 itemCount: _makeupTemplates.length,
                                 itemBuilder: (context, idx) {
                                   final tpl = _makeupTemplates[idx];
+                                  final bool isCommunity = tpl['is_community'] == true;
                                   return GestureDetector(
-                                    onTap: () => _applyTemplate(JsonMap.from(tpl['layers'] as Map)),
+                                    onTap: () => _applyTemplate(tpl),
                                     child: Container(
                                       margin: const EdgeInsets.only(right: 6),
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFE91E63).withOpacity(0.18),
+                                        color: isCommunity
+                                            ? Colors.amberAccent.withOpacity(0.22)
+                                            : const Color(0xFFE91E63).withOpacity(0.18),
                                         borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: const Color(0xFFE91E63).withOpacity(0.35)),
+                                        border: Border.all(
+                                          color: isCommunity
+                                              ? Colors.amberAccent.withOpacity(0.6)
+                                              : const Color(0xFFE91E63).withOpacity(0.35),
+                                        ),
                                       ),
                                       child: Text(
                                         tpl['name'].toString(),
-                                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w500),
+                                        style: TextStyle(
+                                          color: isCommunity ? Colors.amberAccent : Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: isCommunity ? FontWeight.bold : FontWeight.w500,
+                                        ),
                                       ),
                                     ),
                                   );
@@ -3602,7 +3663,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
                             const SizedBox(height: 8),
 
-                            // 7. Kartu Produk Terkait
                             GestureDetector(
                               onTap: _showMatchedProductDetail,
                               child: Container(
@@ -3712,6 +3772,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       onTap: () {
         setState(() => _experimentMode = modeVal);
         _fetchProductsFromBackend();
+        _loadCommunityPresetsForMode();
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
