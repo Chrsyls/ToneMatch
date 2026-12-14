@@ -6,7 +6,9 @@ from PIL import Image, ImageStat
 import mysql.connector
 import os
 import io
+import json
 import time
+import base64
 import hashlib
 from datetime import datetime
 import requests
@@ -14,10 +16,12 @@ import requests
 app = FastAPI()
 
 os.makedirs("uploads", exist_ok=True)
+os.makedirs("uploads/community", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 VLM_PREDICT_URL = "https://api.tonematch.web.id/predict"
 VLM_HEALTH_URL = "https://api.tonematch.web.id/health"
+
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -27,17 +31,21 @@ def get_db_connection():
         database="tonematch_db"
     )
 
+
 def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
+
 
 class RegisterRequest(BaseModel):
     name: str
     email: str
     password: str
 
+
 class LoginRequest(BaseModel):
     email: str
     password: str
+
 
 class ProductCreate(BaseModel):
     product_name: str
@@ -46,14 +54,16 @@ class ProductCreate(BaseModel):
     undertone: str
     image_url: str | None = None
 
+
 class ScrapeRequest(BaseModel):
     brand: str
+
 
 def init_db():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         try:
             cursor.execute("ALTER TABLE users MODIFY COLUMN role ENUM('super_admin', 'admin', 'user') DEFAULT 'user'")
         except Exception as e:
@@ -71,11 +81,11 @@ def init_db():
         cursor.execute("SHOW COLUMNS FROM users LIKE 'password'")
         if not cursor.fetchone():
             cursor.execute("ALTER TABLE users ADD COLUMN password VARCHAR(255)")
-        
+
         default_pw = hash_password("admin123")
         cursor.execute("SELECT uid FROM users WHERE email = 'test@tonematch.app'")
         row_by_email = cursor.fetchone()
-        
+
         if row_by_email:
             cursor.execute(
                 "UPDATE users SET role = 'super_admin', password = %s WHERE email = 'test@tonematch.app'",
@@ -105,11 +115,11 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        
+
         cursor.execute("SHOW COLUMNS FROM makeup_products LIKE 'image_url'")
         if not cursor.fetchone():
             cursor.execute("ALTER TABLE makeup_products ADD COLUMN image_url TEXT")
-        
+
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS favorite_products (
                 favorite_id VARCHAR(128) PRIMARY KEY,
@@ -118,11 +128,33 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        # TABEL BARU UNTUK MAKEUP COMMUNITY & PENYIMPANAN PRESET
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS community_posts (
+                post_id VARCHAR(128) PRIMARY KEY,
+                user_uid VARCHAR(128) NOT NULL,
+                author_name VARCHAR(255) NOT NULL DEFAULT 'Pengguna ToneMatch',
+                post_type VARCHAR(50) NOT NULL DEFAULT 'report_card',
+                undertone VARCHAR(50) NOT NULL DEFAULT 'NEUTRAL',
+                title VARCHAR(255) NOT NULL,
+                description TEXT,
+                items_json LONGTEXT,
+                opacity FLOAT DEFAULT 0.80,
+                image_url TEXT,
+                likes_count INT DEFAULT 0,
+                liked_by_json LONGTEXT,
+                saved_by_json LONGTEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         conn.commit()
         cursor.close()
         conn.close()
     except Exception as e:
         print(f"Init DB Notice: {e}")
+
 
 init_db()
 
@@ -180,23 +212,23 @@ async def register_user(req: RegisterRequest):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
+
         email_clean = req.email.strip().lower()
         cursor.execute("SELECT uid FROM users WHERE email = %s", (email_clean,))
         if cursor.fetchone():
             cursor.close()
             conn.close()
             return JSONResponse(status_code=400, content={"success": False, "error": "Email sudah terdaftar! Silakan login."})
-            
+
         new_uid = f"usr_{int(time.time())}"
         hashed_pw = hash_password(req.password.strip())
-        
+
         cursor.execute(
             "INSERT INTO users (uid, name, email, password, role) VALUES (%s, %s, %s, %s, 'user')",
             (new_uid, req.name.strip(), email_clean, hashed_pw)
         )
         conn.commit()
-        
+
         user_data = {
             "uid": new_uid,
             "name": req.name.strip(),
@@ -210,15 +242,16 @@ async def register_user(req: RegisterRequest):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.post("/api/v1/auth/login")
 async def login_user(req: LoginRequest):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        
+
         email_clean = req.email.strip().lower()
         hashed_pw = hash_password(req.password.strip())
-        
+
         cursor.execute("SHOW COLUMNS FROM users LIKE 'password'")
         if not cursor.fetchone():
             cursor.execute("ALTER TABLE users ADD COLUMN password VARCHAR(255)")
@@ -253,17 +286,17 @@ async def login_user(req: LoginRequest):
 
         cursor.execute("SELECT uid, name, email, role, avatar_url, password FROM users WHERE LOWER(email) = %s", (email_clean,))
         user = cursor.fetchone()
-        
+
         if not user:
             cursor.close()
             conn.close()
             return JSONResponse(status_code=401, content={"success": False, "error": "Email tidak ditemukan! Silakan daftar akun terlebih dahulu."})
-            
+
         if user.get("password") and user["password"] != hashed_pw:
             cursor.close()
             conn.close()
             return JSONResponse(status_code=401, content={"success": False, "error": "Password yang Anda masukkan salah!"})
-            
+
         if not user.get("password"):
             cursor.execute("UPDATE users SET password = %s WHERE uid = %s", (hashed_pw, user["uid"]))
             conn.commit()
@@ -296,6 +329,7 @@ CATEGORY_IMAGES = {
     "moisturizer": "https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=600&q=80",
     "sunscreen": "https://images.unsplash.com/photo-1556228578-0d85b1a4d571?auto=format&fit=crop&w=600&q=80",
 }
+
 
 def get_accurate_product_image(product_name: str, product_type: str = "") -> str:
     text = f"{product_name} {product_type}".lower()
@@ -331,12 +365,13 @@ def get_accurate_product_image(product_name: str, product_type: str = "") -> str
         return CATEGORY_IMAGES["serum"]
     return CATEGORY_IMAGES["cushion"]
 
+
 def determine_undertone(product_name: str, index: int = 0) -> str:
     name_lower = product_name.lower()
     warm_keywords = ['warm', 'golden', 'honey', 'peach', 'tan', 'amber', 'caramel', 'yellow', 'sand', 'bronze', 'coral', 'terracotta', 'butter', 'autumn', 'ginger', 'chai', 'cinnamon', 'toast', 'apricot', 'papaya', 'spiced', 'pumpkin', 'brick', 'chili', 'sunset', 'sunlit', 'copper', 'sienna', 'ochre']
     cool_keywords = ['cool', 'pink', 'rose', 'blue', 'fair', 'porcelain', 'ash', 'ruby', 'berry', 'magenta', 'plum', 'mauve', 'cherry', 'lilac', 'wine', 'crimson', 'fuchsia', 'orchid', 'cranberry', 'mulberry', 'sangria', 'vampy', 'maroon', 'sakura', 'lavender', 'icy', 'pearl', 'amethyst']
     neutral_keywords = ['neutral', 'ivory', 'natural', 'nude', 'buff', 'classic', 'medium', 'universal', 'beige', 'vanilla', 'linen', 'oat', 'cashew', 'almond', 'clear', 'translucent', 'rosewood', 'taupe', 'cashmere', 'mocha', 'truffle', 'latte', 'peony', 'fig', 'cocoa', 'walnut', 'espresso', 'black', 'charcoal']
-    
+
     for kw in warm_keywords:
         if kw in name_lower:
             return 'warm'
@@ -346,11 +381,11 @@ def determine_undertone(product_name: str, index: int = 0) -> str:
     for kw in neutral_keywords:
         if kw in name_lower:
             return 'neutral'
-            
+
     distribution = ['warm', 'cool', 'neutral']
     return distribution[index % len(distribution)]
 
-# MEGA KATALOG 150+ PRODUK TERMASUK INSTAPERFECT CUSHION & BRAND UTAMA
+
 EXTENDED_CATALOGS = {
     "instaperfect": [
         ("Skincover Air Cushion W11 Warm Ivory", 179000.0, "warm", "cushion"),
@@ -505,7 +540,7 @@ EXTENDED_CATALOGS = {
 async def fetch_products(req: ScrapeRequest):
     conn = get_db_connection()
     cursor = conn.cursor(dictionary=True)
-    
+
     brand_query = req.brand.strip().lower()
     display_brand = req.brand.strip().title() if req.brand.strip() else "Semua Brand"
     products_added = 0
@@ -518,12 +553,12 @@ async def fetch_products(req: ScrapeRequest):
                 for p_name, p_price, p_tone, p_cat in catalog_items:
                     full_name = f"{b_title} {p_name}" if not p_name.lower().startswith(b_key) else p_name
                     p_img = CATEGORY_IMAGES.get(p_cat, get_accurate_product_image(full_name))
-                    
+
                     cursor.execute("SELECT product_id FROM makeup_products WHERE name = %s", (full_name,))
                     existing = cursor.fetchone()
                     if not existing:
                         cursor.execute(
-                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)", 
+                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)",
                             (full_name, b_title, p_price, p_tone, p_img)
                         )
                         products_added += 1
@@ -543,19 +578,19 @@ async def fetch_products(req: ScrapeRequest):
             }
 
         matched_keys = [k for k in EXTENDED_CATALOGS.keys() if k in brand_query or brand_query in k]
-        
+
         if matched_keys:
             for matched_key in matched_keys:
                 b_title = "Instaperfect" if matched_key == "instaperfect" else matched_key.title()
                 for p_name, p_price, p_tone, p_cat in EXTENDED_CATALOGS[matched_key]:
                     full_name = f"{b_title} {p_name}" if not p_name.lower().startswith(matched_key) else p_name
                     p_img = CATEGORY_IMAGES.get(p_cat, get_accurate_product_image(full_name))
-                    
+
                     cursor.execute("SELECT product_id FROM makeup_products WHERE name = %s", (full_name,))
                     existing = cursor.fetchone()
                     if not existing:
                         cursor.execute(
-                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)", 
+                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)",
                             (full_name, b_title, p_price, p_tone, p_img)
                         )
                         products_added += 1
@@ -569,7 +604,7 @@ async def fetch_products(req: ScrapeRequest):
         try:
             api_url = f"http://makeup-api.herokuapp.com/api/v1/products.json?brand={brand_query}"
             response = requests.get(api_url, timeout=12)
-            
+
             if response.status_code == 200 and isinstance(response.json(), list) and len(response.json()) > 0:
                 data = response.json()
                 for idx, item in enumerate(data[:120]):
@@ -581,13 +616,13 @@ async def fetch_products(req: ScrapeRequest):
                     if price_usd <= 0:
                         price_usd = 11.5
                     price_idr = round(price_usd * 15500.0, -2)
-                    
+
                     raw_img = (item.get('api_featured_image') or item.get('image_link') or '').strip()
                     if raw_img.startswith('//'):
                         raw_img = "https:" + raw_img
                     elif raw_img.startswith('http://'):
                         raw_img = raw_img.replace('http://', 'https://', 1)
-                        
+
                     if not raw_img or any(dead in raw_img for dead in ['purpicks', 'imancosmetics', 'sallybs']):
                         image_url = get_accurate_product_image(name, product_type)
                     else:
@@ -601,7 +636,7 @@ async def fetch_products(req: ScrapeRequest):
                     existing = cursor.fetchone()
                     if not existing:
                         cursor.execute(
-                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)", 
+                            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)",
                             (name, display_brand, price_idr, smart_undertone, image_url)
                         )
                         products_added += 1
@@ -628,7 +663,7 @@ async def fetch_products(req: ScrapeRequest):
                 cursor.execute("SELECT product_id FROM makeup_products WHERE name = %s", (p_name,))
                 if not cursor.fetchone():
                     cursor.execute(
-                        "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)", 
+                        "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)",
                         (p_name, display_brand, p_price, p_tone, p_img)
                     )
                     products_added += 1
@@ -637,7 +672,7 @@ async def fetch_products(req: ScrapeRequest):
         cursor.close()
         conn.close()
         return {
-            "success": True, 
+            "success": True,
             "message": f"Berhasil! {products_added} produk baru ditambahkan & {products_updated} diperbarui untuk {display_brand}."
         }
     except Exception as e:
@@ -680,7 +715,7 @@ async def analyze_undertone(
 
         conn = get_db_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute("SELECT uid FROM users WHERE uid = %s", (user_id,))
         if not cursor.fetchone():
             cursor.execute(
@@ -709,6 +744,7 @@ async def analyze_undertone(
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.put("/api/v1/history/{history_id}/undertone")
 async def update_history_undertone(history_id: str, request: Request):
     try:
@@ -725,6 +761,7 @@ async def update_history_undertone(history_id: str, request: Request):
         return {"success": True, "message": f"Undertone diperbarui menjadi {new_tone.upper()}"}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.get("/api/v1/recommendations/{undertone}")
 def get_recommendations(undertone: str, user_id: str = "usr_dummy_01"):
@@ -751,6 +788,7 @@ def get_recommendations(undertone: str, user_id: str = "usr_dummy_01"):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.get("/api/v1/products")
 def get_all_products():
     try:
@@ -767,6 +805,7 @@ def get_all_products():
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.post("/api/v1/admin/products")
 async def add_product(data: ProductCreate):
     try:
@@ -774,7 +813,7 @@ async def add_product(data: ProductCreate):
         cursor = conn.cursor()
         img_url = data.image_url.strip() if data.image_url and data.image_url.strip() != "" else get_accurate_product_image(data.product_name)
         cursor.execute(
-            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)", 
+            "INSERT INTO makeup_products (name, brand, price, target_undertone, image_url) VALUES (%s, %s, %s, %s, %s)",
             (data.product_name, data.brand, data.price, data.undertone, img_url)
         )
         conn.commit()
@@ -784,6 +823,7 @@ async def add_product(data: ProductCreate):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.put("/api/v1/admin/products/{product_id}")
 async def update_product(product_id: int, data: ProductCreate):
     try:
@@ -791,7 +831,7 @@ async def update_product(product_id: int, data: ProductCreate):
         cursor = conn.cursor()
         img_url = data.image_url.strip() if data.image_url and data.image_url.strip() != "" else get_accurate_product_image(data.product_name)
         cursor.execute(
-            "UPDATE makeup_products SET name = %s, brand = %s, price = %s, target_undertone = %s, image_url = %s WHERE product_id = %s", 
+            "UPDATE makeup_products SET name = %s, brand = %s, price = %s, target_undertone = %s, image_url = %s WHERE product_id = %s",
             (data.product_name, data.brand, data.price, data.undertone, img_url, product_id)
         )
         conn.commit()
@@ -800,6 +840,7 @@ async def update_product(product_id: int, data: ProductCreate):
         return {"success": True, "message": "Produk berhasil diperbarui!"}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.delete("/api/v1/admin/products/{product_id}")
 def delete_product(product_id: int):
@@ -814,11 +855,12 @@ def delete_product(product_id: int):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.get("/api/v1/history/{user_id}")
 def get_history(user_id: str):
     try:
         conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True) 
+        cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT history_id, detected_undertone, confidence_score, created_at, image_url FROM classification_histories WHERE user_id = %s ORDER BY created_at DESC", (user_id,))
         histories = cursor.fetchall()
         for item in histories:
@@ -829,6 +871,7 @@ def get_history(user_id: str):
         return {"success": True, "data": histories}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.delete("/api/v1/history/{history_id}")
 def delete_history(history_id: str):
@@ -846,6 +889,7 @@ def delete_history(history_id: str):
         return {"success": True, "message": "Riwayat dihapus"}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.get("/api/v1/favorites/{user_id}")
 def get_favorites(user_id: str):
@@ -868,6 +912,7 @@ def get_favorites(user_id: str):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.post("/api/v1/favorites")
 async def add_favorite(request: Request):
     try:
@@ -882,6 +927,7 @@ async def add_favorite(request: Request):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.delete("/api/v1/favorites/{user_id}/{product_id}")
 def delete_favorite_by_product(user_id: str, product_id: str):
     try:
@@ -895,6 +941,7 @@ def delete_favorite_by_product(user_id: str, product_id: str):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.delete("/api/v1/favorites/{favorite_id}")
 def delete_favorite(favorite_id: str):
     try:
@@ -907,6 +954,7 @@ def delete_favorite(favorite_id: str):
         return {"success": True, "message": "Dihapus dari favorit"}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.get("/api/v1/users/{user_id}")
 def get_user_profile(user_id: str):
@@ -926,6 +974,7 @@ def get_user_profile(user_id: str):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.put("/api/v1/users/{user_id}")
 def update_user_profile(
     user_id: str, name: str = Form(None), email: str = Form(None), role: str = Form(None),
@@ -937,7 +986,7 @@ def update_user_profile(
         cursor.execute("SELECT * FROM users WHERE uid = %s", (user_id,))
         user = cursor.fetchone()
         avatar_path = user.get('avatar_url') if user else None
-        
+
         if remove_avatar == "true":
             avatar_path = None
         elif avatar and avatar.filename:
@@ -945,11 +994,11 @@ def update_user_profile(
             avatar_path = f"uploads/{file_name}"
             with open(avatar_path, "wb") as buffer:
                 buffer.write(avatar.file.read())
-        
+
         new_name = name if name is not None and name.strip() != "" else ("Alvito Aryo" if not user else user['name'])
         new_email = email if email is not None and email.strip() != "" else ("test@tonematch.app" if not user else user['email'])
         new_role = role if role is not None and role.strip() != "" else ("super_admin" if not user else user.get('role', 'user'))
-        
+
         if not user:
             cursor.execute("INSERT INTO users (uid, email, name, role, avatar_url) VALUES (%s, %s, %s, %s, %s)", (user_id, new_email, new_name, new_role, avatar_path))
         else:
@@ -961,6 +1010,270 @@ def update_user_profile(
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
+# =====================================================================
+# ENDPOINT MAKEUP COMMUNITY & PENYIMPANAN PRESET
+# =====================================================================
+def _parse_json_list(raw_val):
+    if not raw_val:
+        return []
+    if isinstance(raw_val, list):
+        return raw_val
+    try:
+        parsed = json.loads(raw_val)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+@app.get("/api/v1/community/posts")
+def get_community_posts(
+    post_type: str | None = None,
+    undertone: str | None = None,
+    user_uid: str | None = None,
+    saved_only: bool = False
+):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+
+        query = "SELECT * FROM community_posts WHERE 1=1"
+        params = []
+
+        if post_type and post_type.strip().lower() not in ["", "all", "semua"]:
+            query += " AND LOWER(post_type) = %s"
+            params.append(post_type.strip().lower())
+
+        if undertone and undertone.strip().lower() not in ["", "all", "semua"]:
+            query += " AND UPPER(undertone) = %s"
+            params.append(undertone.strip().upper())
+
+        query += " ORDER BY created_at DESC"
+        cursor.execute(query, tuple(params))
+        rows = cursor.fetchall()
+
+        results = []
+        for row in rows:
+            liked_by = _parse_json_list(row.get("liked_by_json"))
+            saved_by = _parse_json_list(row.get("saved_by_json"))
+            items = _parse_json_list(row.get("items_json"))
+
+            is_liked = bool(user_uid and user_uid in liked_by)
+            is_saved = bool(user_uid and user_uid in saved_by)
+
+            if saved_only and not is_saved:
+                continue
+
+            created_str = (
+                row["created_at"].isoformat()
+                if isinstance(row.get("created_at"), datetime)
+                else str(row.get("created_at") or "")
+            )
+
+            results.append({
+                "post_id": row["post_id"],
+                "user_uid": row["user_uid"],
+                "author_name": row["author_name"],
+                "post_type": row["post_type"],
+                "undertone": row["undertone"],
+                "title": row["title"],
+                "description": row["description"] or "",
+                "items": items,
+                "opacity": float(row["opacity"]) if row.get("opacity") is not None else 0.80,
+                "image_url": row.get("image_url"),
+                "likes_count": int(row.get("likes_count") or len(liked_by)),
+                "is_liked": is_liked,
+                "is_saved": is_saved,
+                "created_at": created_str,
+            })
+
+        cursor.close()
+        conn.close()
+        return {"success": True, "data": results}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.post("/api/v1/community/posts")
+async def create_community_post(request: Request):
+    try:
+        data = await request.json()
+        post_id = f"post_{int(time.time() * 1000)}"
+        user_uid = (data.get("user_uid") or data.get("user_id") or "usr_dummy_01").strip()
+        author_name = (data.get("author_name") or "Pengguna ToneMatch").strip()
+        post_type = (data.get("post_type") or "report_card").strip().lower()
+        undertone = (data.get("undertone") or "NEUTRAL").strip().upper()
+        title = (data.get("title") or "Makeup Look").strip()
+        description = (data.get("description") or "").strip()
+        items = data.get("items") if isinstance(data.get("items"), list) else []
+        opacity = float(data.get("opacity") or 0.80)
+
+        image_url = data.get("image_url")
+        image_base64 = data.get("image_base64")
+        if image_base64 and isinstance(image_base64, str) and image_base64.strip() != "":
+            try:
+                b64_clean = image_base64.split(",")[-1]
+                img_bytes = base64.b64decode(b64_clean)
+                file_path = f"uploads/community/{post_id}.jpg"
+                with open(file_path, "wb") as f:
+                    f.write(img_bytes)
+                image_url = file_path
+            except Exception as img_err:
+                print(f"Community image decode notice: {img_err}")
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO community_posts
+            (post_id, user_uid, author_name, post_type, undertone, title, description, items_json, opacity, image_url, likes_count, liked_by_json, saved_by_json)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, '[]', '[]')
+            """,
+            (
+                post_id,
+                user_uid,
+                author_name,
+                post_type,
+                undertone,
+                title,
+                description,
+                json.dumps(items),
+                opacity,
+                image_url,
+            )
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+        return {
+            "success": True,
+            "message": "Berhasil dipublikasikan ke Makeup Community!",
+            "data": {
+                "post_id": post_id,
+                "user_uid": user_uid,
+                "author_name": author_name,
+                "post_type": post_type,
+                "undertone": undertone,
+                "title": title,
+                "description": description,
+                "items": items,
+                "opacity": opacity,
+                "image_url": image_url,
+                "likes_count": 0,
+                "is_liked": False,
+                "is_saved": False,
+            }
+        }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.post("/api/v1/community/posts/{post_id}/like")
+async def toggle_like_community_post(post_id: str, request: Request):
+    try:
+        data = await request.json()
+        user_uid = (data.get("user_uid") or data.get("user_id") or "").strip()
+        if not user_uid:
+            return JSONResponse(status_code=400, content={"success": False, "error": "user_uid wajib diisi"})
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT liked_by_json FROM community_posts WHERE post_id = %s", (post_id,))
+        row = cursor.fetchone()
+        if not row:
+            cursor.close()
+            conn.close()
+            return JSONResponse(status_code=404, content={"success": False, "error": "Postingan tidak ditemukan"})
+
+        liked_by = _parse_json_list(row.get("liked_by_json"))
+        if user_uid in liked_by:
+            liked_by.remove(user_uid)
+            is_liked = False
+        else:
+            liked_by.append(user_uid)
+            is_liked = True
+
+        likes_count = len(liked_by)
+        cursor.execute(
+            "UPDATE community_posts SET liked_by_json = %s, likes_count = %s WHERE post_id = %s",
+            (json.dumps(liked_by), likes_count, post_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {"success": True, "is_liked": is_liked, "likes_count": likes_count}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.post("/api/v1/community/posts/{post_id}/save")
+async def toggle_save_community_post(post_id: str, request: Request):
+    try:
+        data = await request.json()
+        user_uid = (data.get("user_uid") or data.get("user_id") or "").strip()
+        if not user_uid:
+            return JSONResponse(status_code=400, content={"success": False, "error": "user_uid wajib diisi"})
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT saved_by_json FROM community_posts WHERE post_id = %s", (post_id,))
+        row = cursor.fetchone()
+        if not row:
+            cursor.close()
+            conn.close()
+            return JSONResponse(status_code=404, content={"success": False, "error": "Postingan tidak ditemukan"})
+
+        saved_by = _parse_json_list(row.get("saved_by_json"))
+        if user_uid in saved_by:
+            saved_by.remove(user_uid)
+            is_saved = False
+        else:
+            saved_by.append(user_uid)
+            is_saved = True
+
+        cursor.execute(
+            "UPDATE community_posts SET saved_by_json = %s WHERE post_id = %s",
+            (json.dumps(saved_by), post_id)
+        )
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {"success": True, "is_saved": is_saved}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.delete("/api/v1/community/posts/{post_id}")
+def delete_community_post(post_id: str, user_uid: str | None = None):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT user_uid, image_url FROM community_posts WHERE post_id = %s", (post_id,))
+        row = cursor.fetchone()
+        if not row:
+            cursor.close()
+            conn.close()
+            return JSONResponse(status_code=404, content={"success": False, "error": "Postingan tidak ditemukan"})
+
+        if row.get("image_url") and os.path.exists(row["image_url"]):
+            try:
+                os.remove(row["image_url"])
+            except Exception:
+                pass
+
+        cursor.execute("DELETE FROM community_posts WHERE post_id = %s", (post_id,))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {"success": True, "message": "Postingan berhasil dihapus"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+# =====================================================================
+# ENDPOINT SUPER ADMIN DASHBOARD (TERSINKRONISASI PENUH)
+# =====================================================================
 @app.get("/api/v1/admin/stats")
 def get_admin_stats():
     try:
@@ -972,11 +1285,24 @@ def get_admin_stats():
         history_count = cursor.fetchone()['total_history']
         cursor.execute("SELECT COUNT(*) AS total_products FROM makeup_products")
         products_count = cursor.fetchone()['total_products']
+        cursor.execute("SELECT COUNT(*) AS total_posts FROM community_posts")
+        posts_count = cursor.fetchone()['total_posts']
         cursor.close()
         conn.close()
-        return {"success": True, "data": {"total_users": users_count, "total_history": history_count, "total_products": products_count}}
+        return {
+            "success": True,
+            "data": {
+                "total_users": users_count,
+                "total_history": history_count,
+                "total_scans": history_count,
+                "total_products": products_count,
+                "total_posts": posts_count,
+                "total_community_posts": posts_count,
+            }
+        }
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
 
 @app.get("/api/v1/admin/users")
 def get_all_users():
@@ -994,7 +1320,9 @@ def get_all_users():
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.put("/api/v1/admin/users/{target_uid}/role")
+@app.post("/api/v1/admin/users/{target_uid}/role")
 async def update_user_role(target_uid: str, request: Request):
     try:
         data = await request.json()
@@ -1011,11 +1339,13 @@ async def update_user_role(target_uid: str, request: Request):
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
+
 @app.delete("/api/v1/admin/users/{target_uid}")
 def delete_user(target_uid: str):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        cursor.execute("DELETE FROM community_posts WHERE user_uid = %s", (target_uid,))
         cursor.execute("DELETE FROM favorite_products WHERE user_id = %s", (target_uid,))
         cursor.execute("DELETE FROM classification_histories WHERE user_id = %s", (target_uid,))
         cursor.execute("DELETE FROM users WHERE uid = %s", (target_uid,))
