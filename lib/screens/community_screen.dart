@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
-import '../services/community_preset_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
 import 'virtual_try_on_screen.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -15,20 +16,22 @@ class CommunityScreen extends StatefulWidget {
 }
 
 class _CommunityScreenState extends State<CommunityScreen> {
-  List<CommunityPresetPost> _allPosts = [];
-  bool _isLoading = true;
-  String _selectedPostTypeFilter = 'all'; // 'all', 'report_card', 'preset'
-  String _selectedUndertoneFilter = 'all';
-  bool _onlySavedPresets = false;
+  final String baseUrl = 'http://10.4.89.111:8000';
   final TextEditingController _searchCtrl = TextEditingController();
+
+  List<JsonMap> _posts = [];
+  bool _isLoading = true;
+  String _currentUid = '';
+  String _selectedFeedTab = 'all'; // 'all', 'report_card', 'preset'
+  String _selectedToneFilter = 'all'; // 'all', 'warm', 'cool', 'neutral', 'saved'
 
   @override
   void initState() {
     super.initState();
-    _loadCommunityPosts();
     _searchCtrl.addListener(() {
       if (mounted) setState(() {});
     });
+    _initAndFetch();
   }
 
   @override
@@ -37,237 +40,241 @@ class _CommunityScreenState extends State<CommunityScreen> {
     super.dispose();
   }
 
-  Future<void> _loadCommunityPosts() async {
+  Future<void> _initAndFetch() async {
+    final prefs = await SharedPreferences.getInstance();
+    _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
+    await _fetchCommunityPosts();
+  }
+
+  Future<void> _fetchCommunityPosts() async {
     setState(() => _isLoading = true);
-    final data = await CommunityPresetService.loadPosts();
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$baseUrl/api/v1/community/posts?user_uid=$_currentUid'),
+            headers: {'X-User-Uid': _currentUid},
+          )
+          .timeout(const Duration(seconds: 8));
+
+      if (res.statusCode == 200) {
+        final decoded = json.decode(res.body);
+        if (decoded['success'] == true && decoded['data'] is List) {
+          final List<JsonMap> rawList = (decoded['data'] as List)
+              .map((e) => JsonMap.from(e as Map))
+              .toList();
+
+          for (final post in rawList) {
+            if (post['liked_by'] is List) {
+              final likedList = (post['liked_by'] as List)
+                  .map((e) => e.toString())
+                  .toList();
+              post['likes_count'] = likedList.length;
+              post['is_liked'] = likedList.contains(_currentUid);
+            } else {
+              post['likes_count'] =
+                  int.tryParse((post['likes_count'] ?? 0).toString()) ?? 0;
+              post['is_liked'] = post['is_liked'] == true;
+            }
+          }
+          if (mounted) {
+            setState(() {
+              _posts = rawList;
+              _isLoading = false;
+            });
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetch community posts: $e');
+    }
     if (mounted) {
-      setState(() {
-        _allPosts = data;
-        _isLoading = false;
-      });
+      setState(() => _isLoading = false);
     }
   }
 
-  List<CommunityPresetPost> get _filteredPosts {
+  Future<void> _toggleLike(JsonMap post) async {
+    final postId = (post['post_id'] ?? post['id'] ?? '').toString();
+    if (postId.isEmpty) return;
+
+    final bool prevLiked = post['is_liked'] == true;
+    final int prevCount =
+        int.tryParse((post['likes_count'] ?? 0).toString()) ?? 0;
+
+    setState(() {
+      post['is_liked'] = !prevLiked;
+      post['likes_count'] =
+          !prevLiked ? prevCount + 1 : (prevCount > 0 ? prevCount - 1 : 0);
+    });
+
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/api/v1/community/posts/$postId/like'),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Uid': _currentUid,
+        },
+        body: jsonEncode({'user_uid': _currentUid}),
+      );
+      if (res.statusCode == 200) {
+        final data = json.decode(res.body);
+        if (data['success'] == true && mounted) {
+          setState(() {
+            post['is_liked'] = data['is_liked'] ?? !prevLiked;
+            if (data['likes_count'] != null) {
+              post['likes_count'] = data['likes_count'];
+            }
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          post['is_liked'] = prevLiked;
+          post['likes_count'] = prevCount;
+        });
+      }
+    }
+  }
+
+  Future<void> _toggleSavePost(JsonMap post) async {
+    final postId = (post['post_id'] ?? post['id'] ?? '').toString();
+    if (postId.isEmpty) return;
+
+    final bool prevSaved = post['is_saved'] == true;
+    setState(() => post['is_saved'] = !prevSaved);
+
+    try {
+      await http.post(
+        Uri.parse('$baseUrl/api/v1/community/posts/$postId/save'),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Uid': _currentUid,
+        },
+        body: jsonEncode({'user_uid': _currentUid}),
+      );
+    } catch (_) {
+      if (mounted) setState(() => post['is_saved'] = prevSaved);
+    }
+  }
+
+  Future<void> _deletePost(JsonMap post) async {
+    final postId = (post['post_id'] ?? post['id'] ?? '').toString();
+    if (postId.isEmpty) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text(
+          'Hapus Postingan?',
+          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+        ),
+        content: const Text('Postingan ini akan dihapus permanen dari Makeup Community.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      try {
+        final res = await http.delete(
+          Uri.parse('$baseUrl/api/v1/community/posts/$postId'),
+          headers: {'X-User-Uid': _currentUid},
+        );
+        if (res.statusCode == 200) {
+          setState(() {
+            _posts.removeWhere((p) => (p['post_id'] ?? p['id']).toString() == postId);
+          });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Postingan berhasil dihapus'),
+                backgroundColor: Colors.green,
+              ),
+            );
+          }
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Gagal menghapus: $e'), backgroundColor: Colors.red),
+          );
+        }
+      }
+    }
+  }
+
+  List<JsonMap> get _filteredPosts {
     final q = _searchCtrl.text.trim().toLowerCase();
-    return _allPosts.where((post) {
-      if (_selectedPostTypeFilter != 'all' && post.postType != _selectedPostTypeFilter) {
+    return _posts.where((p) {
+      final type = (p['post_type'] ?? 'preset').toString().toLowerCase();
+      final tone = (p['undertone'] ?? 'all').toString().toLowerCase();
+      final isSaved = p['is_saved'] == true;
+
+      if (_selectedFeedTab == 'report_card' && type != 'report_card') return false;
+      if (_selectedFeedTab == 'preset' && type != 'preset') return false;
+
+      if (_selectedToneFilter == 'saved' && !isSaved) return false;
+      if (_selectedToneFilter != 'all' &&
+          _selectedToneFilter != 'saved' &&
+          !tone.contains(_selectedToneFilter)) {
         return false;
       }
-      if (_onlySavedPresets && !post.isSavedToTryOn) return false;
-      if (_selectedUndertoneFilter != 'all' &&
-          post.targetUndertone != _selectedUndertoneFilter &&
-          post.targetUndertone != 'all') {
-        return false;
-      }
+
       if (q.isNotEmpty) {
-        final matchName = post.presetName.toLowerCase().contains(q);
-        final matchAuthor = post.authorName.toLowerCase().contains(q);
-        final matchDesc = post.description.toLowerCase().contains(q);
-        return matchName || matchAuthor || matchDesc;
+        final title = (p['title'] ?? '').toString().toLowerCase();
+        final desc = (p['description'] ?? '').toString().toLowerCase();
+        final author = (p['author_name'] ?? '').toString().toLowerCase();
+        return title.contains(q) || desc.contains(q) || author.contains(q);
       }
       return true;
     }).toList();
   }
 
-  String _formatRelativeTime(String isoString) {
-    try {
-      final dt = DateTime.parse(isoString);
-      final diff = DateTime.now().difference(dt);
-      if (diff.inMinutes < 1) return 'Baru saja';
-      if (diff.inMinutes < 60) return '${diff.inMinutes} mnt lalu';
-      if (diff.inHours < 24) return '${diff.inHours} jam lalu';
-      if (diff.inDays < 7) return '${diff.inDays} hari lalu';
-      return DateFormat('dd MMM yyyy').format(dt);
-    } catch (_) {
-      return 'Baru saja';
-    }
-  }
-
-  String _formatRupiah(dynamic price) {
-    final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
-    double parsedPrice = double.tryParse(price.toString()) ?? 0.0;
-    return currencyFormatter.format(parsedPrice);
-  }
-
-  Color _parseHexColor(String hex) {
-    try {
-      return Color(int.parse(hex.replaceFirst('#', '0xFF')));
-    } catch (_) {
-      return const Color(0xFFE91E63);
-    }
-  }
-
-  String _undertoneBadgeLabel(String tone) {
-    switch (tone.toLowerCase()) {
-      case 'warm':
-        return 'WARM TONE';
-      case 'cool':
-        return 'COOL TONE';
-      case 'neutral':
-        return 'NEUTRAL TONE';
-      default:
-        return 'ALL / FREE EXPERIMENT';
-    }
-  }
-
-  /// Membuka pilihan apakah user ingin memakai preset dari postingan/Report Card ini pada klasifikasi tertentu atau Free Experiment
-  void _openTryPresetLauncher(CommunityPresetPost post) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            22,
-            18,
-            22,
-            MediaQuery.of(ctx).padding.bottom + 22,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                post.isReportCard
-                    ? 'Coba Look dari Report Card "${post.presetName}"'
-                    : 'Coba Preset "${post.presetName}"',
-                style: const TextStyle(
-                  fontSize: 17.5,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF4A2333),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Oleh ${post.authorName} • ${post.layers.length} Layer Makeup',
-                style: const TextStyle(fontSize: 12.5, color: Color(0xFF7A5C61)),
-              ),
-              const SizedBox(height: 18),
-              if (post.targetUndertone != 'all') ...[
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: const BorderSide(color: Color(0xFFF8BBD0), width: 1.4),
-                  ),
-                  tileColor: const Color(0xFFFFF5F8),
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFFE91E63),
-                    child: Icon(Icons.face_retouching_natural, color: Colors.white, size: 20),
-                  ),
-                  title: Text(
-                    'Try-On Klasifikasi ${post.targetUndertone.toUpperCase()}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333), fontSize: 14),
-                  ),
-                  subtitle: const Text(
-                    'Aplikasikan seluruh layer & palet sesuai klasifikasi undertone ini',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF7A5C61)),
-                  ),
-                  trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Color(0xFFE91E63)),
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => VirtualTryOnScreen(
-                          undertone: post.targetUndertone,
-                          initialProductName: '${post.presetName} (${post.authorName})',
-                          initialPresetLayers: post.layers,
-                          initialPresetPatterns: post.patterns,
-                          initialPresetName: post.presetName,
-                          initialOpacity: post.opacity,
-                        ),
-                      ),
-                    );
-                    _loadCommunityPosts();
-                  },
-                ),
-                const SizedBox(height: 10),
-              ],
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: Color(0xFF4A2333), width: 1.2),
-                ),
-                tileColor: const Color(0xFF4A2333).withOpacity(0.05),
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFF4A2333),
-                  child: Icon(Icons.auto_fix_high_rounded, color: Colors.amberAccent, size: 20),
-                ),
-                title: const Text(
-                  'Coba di Free Experiment',
-                  style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333), fontSize: 14),
-                ),
-                subtitle: const Text(
-                  'Bebas modifikasi warna, RGB, & semua kategori tanpa batas undertone',
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF7A5C61)),
-                ),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Color(0xFF4A2333)),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => VirtualTryOnScreen(
-                        undertone: 'free_experiment',
-                        isFreeExperiment: true,
-                        initialProductName: '${post.presetName} (${post.authorName})',
-                        initialPresetLayers: post.layers,
-                        initialPresetPatterns: post.patterns,
-                        initialPresetName: post.presetName,
-                        initialOpacity: post.opacity,
-                      ),
-                    ),
-                  );
-                  _loadCommunityPosts();
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
+  String _formatRupiah(dynamic val) {
+    final num number = val is num ? val : (num.tryParse(val.toString()) ?? 0);
+    final str = number.toInt().toString();
+    final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
+    return 'Rp ${str.replaceAllMapped(reg, (Match m) => '${m[1]}.')}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final posts = _filteredPosts;
+    final displayed = _filteredPosts;
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       body: Stack(
         children: [
           const DynamicBackground(),
           SafeArea(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header
+                // HEADER
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                   child: Row(
                     children: [
-                      if (Navigator.canPop(context)) ...[
-                        IconButton(
-                          icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF4A2333)),
-                          onPressed: () => Navigator.pop(context),
+                      InkWell(
+                        onTap: () => Navigator.pop(context),
+                        borderRadius: BorderRadius.circular(12),
+                        child: const Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(Icons.arrow_back_ios_new_rounded,
+                              color: Color(0xFF4A2333), size: 20),
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
                       const Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,164 +282,138 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             Text(
                               'Makeup Community',
                               style: TextStyle(
-                                fontSize: 26,
+                                fontSize: 21,
                                 fontWeight: FontWeight.w900,
                                 color: Color(0xFF4A2333),
                               ),
                             ),
                             Text(
                               'Feed hasil Try-On Report Card & preset look dari sesama pengguna',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF7A5C61)),
+                              style: TextStyle(fontSize: 11, color: Color(0xFF7A5C61)),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
                       ),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.7),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: Colors.white),
-                        ),
-                        child: IconButton(
-                          tooltip: 'Buka Virtual Try-On (Free Experiment)',
-                          icon: const Icon(Icons.face_retouching_natural, color: Color(0xFFE91E63)),
-                          onPressed: () async {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const VirtualTryOnScreen(
-                                  undertone: 'free_experiment',
-                                  isFreeExperiment: true,
-                                ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const VirtualTryOnScreen(
+                                undertone: 'all',
+                                isFreeExperiment: true,
                               ),
-                            );
-                            _loadCommunityPosts();
-                          },
+                            ),
+                          ).then((_) => _fetchCommunityPosts());
+                        },
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.85),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.face_retouching_natural,
+                              color: Color(0xFFE91E63), size: 21),
                         ),
                       ),
                     ],
                   ),
                 ),
 
-                // Tab Kategori Feed: Semua Feed / Report Card / Preset Look
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.55),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white.withOpacity(0.8)),
-                    ),
-                    child: Row(
-                      children: [
-                        _buildFeedTypeTab('Semua Feed', 'all', Icons.dynamic_feed_rounded),
-                        _buildFeedTypeTab('Report Card', 'report_card', Icons.receipt_long_rounded),
-                        _buildFeedTypeTab('Preset Look', 'preset', Icons.palette_outlined),
-                      ],
-                    ),
+                // FEED TYPE TABS
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.75),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      _buildFeedTab('Semua Feed', 'all', Icons.auto_awesome_rounded),
+                      _buildFeedTab('Report Card', 'report_card', Icons.receipt_long_rounded),
+                      _buildFeedTab('Preset Look', 'preset', Icons.palette_outlined),
+                    ],
                   ),
                 ),
 
-                // Search Bar
+                // SEARCH BAR
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                   child: TextField(
                     controller: _searchCtrl,
                     decoration: InputDecoration(
                       hintText: 'Cari report card, nama preset, atau kreator...',
-                      prefixIcon: const Icon(Icons.search, color: Color(0xFFE91E63)),
+                      hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF7A5C61)),
+                      prefixIcon: const Icon(Icons.search_rounded,
+                          color: Color(0xFFE91E63), size: 20),
+                      suffixIcon: _searchCtrl.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                              onPressed: () => _searchCtrl.clear(),
+                            )
+                          : null,
                       filled: true,
-                      fillColor: Colors.white.withOpacity(0.6),
+                      fillColor: Colors.white.withOpacity(0.8),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(18),
                         borderSide: BorderSide.none,
                       ),
-                      isDense: true,
                     ),
                   ),
                 ),
 
-                // Filter Undertone & Tersimpan
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-                  child: Row(
+                // FILTER TONE CHIPS
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
                     children: [
-                      _buildToneChip('Semua Tone', 'all'),
-                      const SizedBox(width: 6),
-                      _buildToneChip('Warm', 'warm'),
-                      const SizedBox(width: 6),
-                      _buildToneChip('Cool', 'cool'),
-                      const SizedBox(width: 6),
-                      _buildToneChip('Neutral', 'neutral'),
-                      const SizedBox(width: 6),
-                      FilterChip(
-                        avatar: Icon(
-                          _onlySavedPresets ? Icons.bookmark : Icons.bookmark_border,
-                          size: 15,
-                          color: _onlySavedPresets ? Colors.white : const Color(0xFF4A2333),
-                        ),
-                        label: const Text('Tersimpan'),
-                        selected: _onlySavedPresets,
-                        selectedColor: const Color(0xFF4A2333),
-                        backgroundColor: Colors.white.withOpacity(0.55),
-                        labelStyle: TextStyle(
-                          color: _onlySavedPresets ? Colors.white : const Color(0xFF4A2333),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                        onSelected: (v) => setState(() => _onlySavedPresets = v),
-                      ),
+                      _buildToneFilterChip('Semua Tone', 'all'),
+                      _buildToneFilterChip('Warm', 'warm'),
+                      _buildToneFilterChip('Cool', 'cool'),
+                      _buildToneFilterChip('Neutral', 'neutral'),
+                      _buildToneFilterChip('Tersimpan', 'saved'),
                     ],
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
 
-                // Feed Postingan Community
+                // LIST FEED
                 Expanded(
                   child: _isLoading
-                      ? const Center(child: CircularProgressIndicator(color: Color(0xFFE91E63)))
-                      : posts.isEmpty
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24.0),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.auto_awesome_mosaic_outlined, size: 54, color: Color(0xFFE91E63)),
-                                    const SizedBox(height: 12),
-                                    const Text(
-                                      'Belum ada postingan pada filter ini',
-                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    const Text(
-                                      'Coba aplikasikan makeup di halaman Virtual Try-On lalu bagikan Report Card atau Preset kamu ke feed!',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(fontSize: 12.5, color: Color(0xFF7A5C61)),
+                      ? const Center(
+                          child: CircularProgressIndicator(color: Color(0xFFE91E63)),
+                        )
+                      : RefreshIndicator(
+                          color: const Color(0xFFE91E63),
+                          onRefresh: _fetchCommunityPosts,
+                          child: displayed.isEmpty
+                              ? ListView(
+                                  children: const [
+                                    SizedBox(height: 80),
+                                    Center(
+                                      child: Text(
+                                        'Belum ada postingan pada kategori ini.',
+                                        style: TextStyle(color: Color(0xFF7A5C61), fontSize: 13),
+                                      ),
                                     ),
                                   ],
+                                )
+                              : ListView.builder(
+                                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                                  itemCount: displayed.length,
+                                  itemBuilder: (context, idx) =>
+                                      _buildCommunityPostCard(displayed[idx]),
                                 ),
-                              ),
-                            )
-                          : RefreshIndicator(
-                              color: const Color(0xFFE91E63),
-                              onRefresh: _loadCommunityPosts,
-                              child: ListView.builder(
-                                padding: EdgeInsets.fromLTRB(
-                                  20,
-                                  6,
-                                  20,
-                                  MediaQuery.of(context).padding.bottom + 24,
-                                ),
-                                itemCount: posts.length,
-                                itemBuilder: (context, index) {
-                                  final post = posts[index];
-                                  return _buildCommunityCard(post);
-                                },
-                              ),
-                            ),
+                        ),
                 ),
               ],
             ),
@@ -442,26 +423,21 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _buildFeedTypeTab(String label, String typeValue, IconData icon) {
-    final bool isSelected = _selectedPostTypeFilter == typeValue;
+  Widget _buildFeedTab(String label, String tabVal, IconData icon) {
+    final bool isSelected = _selectedFeedTab == tabVal;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _selectedPostTypeFilter = typeValue),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+        onTap: () => setState(() => _selectedFeedTab = tabVal),
+        child: Container(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
           decoration: BoxDecoration(
             color: isSelected ? const Color(0xFF4A2333) : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
-                icon,
-                size: 14,
-                color: isSelected ? Colors.amberAccent : const Color(0xFF4A2333),
-              ),
+              Icon(icon, size: 13, color: isSelected ? Colors.amberAccent : const Color(0xFF4A2333)),
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
@@ -469,7 +445,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.bold,
                     color: isSelected ? Colors.white : const Color(0xFF4A2333),
                   ),
@@ -482,506 +458,488 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  Widget _buildToneChip(String label, String value) {
-    final isSelected = _selectedUndertoneFilter == value;
-    return ChoiceChip(
-      label: Text(label),
-      selected: isSelected,
-      selectedColor: const Color(0xFFE91E63),
-      backgroundColor: Colors.white.withOpacity(0.55),
-      labelStyle: TextStyle(
-        color: isSelected ? Colors.white : const Color(0xFF4A2333),
-        fontWeight: FontWeight.bold,
-        fontSize: 12,
-      ),
-      onSelected: (_) => setState(() => _selectedUndertoneFilter = value),
-    );
-  }
-
-  Widget _buildCommunityCard(CommunityPresetPost post) {
-    Uint8List? previewBytes;
-    if (post.previewBase64 != null && post.previewBase64!.isNotEmpty) {
-      try {
-        previewBytes = base64Decode(post.previewBase64!);
-      } catch (_) {}
-    }
-
-    double totalEstimatedPrice = 0;
-    for (final item in post.breakdownItems) {
-      totalEstimatedPrice += double.tryParse((item['price'] ?? 0).toString()) ?? 0.0;
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.62),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: post.isReportCard
-                    ? const Color(0xFFE91E63).withOpacity(0.35)
-                    : Colors.white.withOpacity(0.85),
-                width: 1.5,
+  Widget _buildToneFilterChip(String label, String val) {
+    final bool isSelected = _selectedToneFilter == val;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedToneFilter = val),
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFE91E63) : Colors.white.withOpacity(0.85),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isSelected) ...[
+              const Icon(Icons.check_rounded, size: 13, color: Colors.white),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+                color: isSelected ? Colors.white : const Color(0xFF4A2333),
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header Kreator + Badge Jenis Postingan & Undertone
-                Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 19,
-                      backgroundColor: post.isReportCard ? const Color(0xFF4A2333) : const Color(0xFFE91E63),
-                      child: Text(
-                        post.authorName.isNotEmpty ? post.authorName[0].toUpperCase() : 'T',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  post.authorName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                    color: Color(0xFF4A2333),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: post.isReportCard
-                                      ? const Color(0xFF4A2333)
-                                      : const Color(0xFFE91E63).withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  post.isReportCard ? 'REPORT CARD' : 'PRESET LOOK',
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w800,
-                                    color: post.isReportCard ? Colors.amberAccent : const Color(0xFFE91E63),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _formatRelativeTime(post.createdAt),
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF7A5C61)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFCE4EC),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFF8BBD0)),
-                      ),
-                      child: Text(
-                        _undertoneBadgeLabel(post.targetUndertone),
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFFE91E63),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Judul & Caption Postingan
-                Text(
-                  post.presetName,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF4A2333),
-                  ),
-                ),
-                if (post.description.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    post.description,
-                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF5D4047), height: 1.4),
-                  ),
-                ],
-                const SizedBox(height: 12),
-
-                // KARTU VISUAL REPORT CARD (Jika postType == 'report_card')
-                if (post.isReportCard) ...[
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFF8BBD0), width: 1.3),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Color(0xFF4A2333), Color(0xFF881B45)],
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                            ),
-                            borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: const [
-                                  Icon(Icons.auto_awesome, color: Colors.amberAccent, size: 14),
-                                  SizedBox(width: 5),
-                                  Text(
-                                    'TONEMATCH LOOK REPORT',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.8,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                '${post.layers.length} Layer • ${(post.opacity * 100).toInt()}%',
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (previewBytes != null)
-                          Image.memory(
-                            previewBytes,
-                            width: double.infinity,
-                            height: 230,
-                            fit: BoxFit.cover,
-                          )
-                        else if (post.previewImageUrl != null && post.previewImageUrl!.isNotEmpty)
-                          Image.network(
-                            post.previewImageUrl!,
-                            width: double.infinity,
-                            height: 230,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                          ),
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'MAKEUP BREAKDOWN',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF7A5C61),
-                                  letterSpacing: 0.7,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              if (post.breakdownItems.isNotEmpty)
-                                ...post.breakdownItems.map((item) {
-                                  final hex = (item['color'] ?? '#E91E63').toString();
-                                  final cat = (item['category'] ?? '').toString().toUpperCase();
-                                  final shade = (item['shade_name'] ?? '').toString();
-                                  final pat = (item['pattern_label'] ?? '').toString();
-                                  final brand = (item['brand'] ?? '').toString();
-                                  final prodName = (item['product_name'] ?? '').toString();
-                                  final price = item['price'];
-
-                                  return Container(
-                                    margin: const EdgeInsets.only(bottom: 6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFFF8FA),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: const Color(0xFFFCE4EC)),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 22,
-                                          height: 22,
-                                          decoration: BoxDecoration(
-                                            color: _parseHexColor(hex),
-                                            shape: BoxShape.circle,
-                                            border: Border.all(color: Colors.black12),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                '$cat • $shade${pat.isNotEmpty ? ' ($pat)' : ''}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 9.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: Color(0xFFE91E63),
-                                                ),
-                                              ),
-                                              Text(
-                                                '$brand — $prodName',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Color(0xFF4A2333),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (price != null) ...[
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            _formatRupiah(price),
-                                            style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF4A2333),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  );
-                                })
-                              else
-                                _buildSwatchesWrap(post),
-                              if (totalEstimatedPrice > 0) ...[
-                                const Divider(height: 14, color: Color(0xFFF8BBD0)),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      'Estimasi Total Produk',
-                                      style: TextStyle(fontSize: 11, color: Color(0xFF7A5C61), fontWeight: FontWeight.w600),
-                                    ),
-                                    Text(
-                                      _formatRupiah(totalEstimatedPrice),
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w900,
-                                        color: Color(0xFFE91E63),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ] else ...[
-                  // TAMPILAN PRESET LOOK
-                  if (previewBytes != null) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.memory(
-                        previewBytes,
-                        width: double.infinity,
-                        height: 210,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ] else if (post.previewImageUrl != null && post.previewImageUrl!.isNotEmpty) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.network(
-                        post.previewImageUrl!,
-                        width: double.infinity,
-                        height: 210,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  _buildSwatchesWrap(post),
-                ],
-
-                const Divider(height: 22, color: Color(0xFFF8BBD0)),
-
-                // Action Bar: Like, Simpan Preset ke Try-On, & Tombol Coba Look/Preset
-                Row(
-                  children: [
-                    InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () async {
-                        final updated = await CommunityPresetService.toggleLike(post.id);
-                        if (mounted) setState(() => _allPosts = updated);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                        child: Row(
-                          children: [
-                            Icon(
-                              post.isLiked ? Icons.favorite : Icons.favorite_border,
-                              color: const Color(0xFFE91E63),
-                              size: 20,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '${post.likesCount}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12.5,
-                                color: Color(0xFF4A2333),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () async {
-                        final updated = await CommunityPresetService.toggleSaveToTryOn(post.id);
-                        if (mounted) {
-                          setState(() => _allPosts = updated);
-                          final nowSaved = updated.firstWhere((e) => e.id == post.id).isSavedToTryOn;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                nowSaved
-                                    ? 'Preset "${post.presetName}" disimpan ke daftar Try-On!'
-                                    : 'Preset dihapus dari daftar Try-On.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: post.isSavedToTryOn
-                              ? const Color(0xFF4A2333).withOpacity(0.12)
-                              : Colors.white.withOpacity(0.75),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              post.isSavedToTryOn ? Icons.bookmark : Icons.bookmark_border,
-                              size: 16,
-                              color: const Color(0xFF4A2333),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              post.isSavedToTryOn ? 'Tersimpan' : 'Simpan Preset',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF4A2333),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE91E63),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                      onPressed: () => _openTryPresetLauncher(post),
-                      icon: const Icon(Icons.face_retouching_natural, size: 16),
-                      label: Text(
-                        post.isReportCard ? 'Coba Look Ini' : 'Coba Preset',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildSwatchesWrap(CommunityPresetPost post) {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: post.layers.entries.map((entry) {
-        final cat = entry.key.toUpperCase();
-        final hex = entry.value;
-        final patIdx = (post.patterns[entry.key] ?? 0) + 1;
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.85),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFF8BBD0)),
+  Widget _buildCommunityPostCard(JsonMap post) {
+    final String authorName = (post['author_name'] ?? 'V').toString();
+    final String initial = authorName.isNotEmpty ? authorName[0].toUpperCase() : 'U';
+    final String postType = (post['post_type'] ?? 'preset').toString().toLowerCase();
+    final bool isReportCard = postType == 'report_card';
+    final String toneLabel = (post['undertone'] ?? 'ALL / FREE EXPERIMENT').toString().toUpperCase();
+    final String createdAt = (post['created_at_label'] ?? 'Baru saja').toString();
+    final String title = (post['title'] ?? 'Custom Makeup Look').toString();
+    final String description = (post['description'] ?? '').toString();
+    final int likesCount = int.tryParse((post['likes_count'] ?? 0).toString()) ?? 0;
+    final bool isLiked = post['is_liked'] == true;
+    final bool isSaved = post['is_saved'] == true;
+    final bool isOwner = (post['user_uid'] ?? '').toString() == _currentUid;
+    final List<dynamic> items = post['items'] is List ? post['items'] : [];
+    final double opacityVal = double.tryParse((post['opacity'] ?? 0.80).toString()) ?? 0.80;
+
+    Uint8List? imageBytes;
+    final String? imgBase64 = post['image_base64']?.toString();
+    final String? imgUrl = post['image_url']?.toString();
+    if (imgBase64 != null && imgBase64.isNotEmpty) {
+      try {
+        final cleanB64 = imgBase64.contains(',') ? imgBase64.split(',').last : imgBase64;
+        imageBytes = base64Decode(cleanB64);
+      } catch (_) {}
+    }
+
+    double totalEstimated = 0;
+    for (final it in items) {
+      final prod = it['product'] is Map ? it['product'] : it;
+      final price = num.tryParse((prod['price'] ?? 0).toString()) ?? 0;
+      totalEstimated += price.toDouble();
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.88),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: Colors.white, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFE91E63).withOpacity(0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: _parseHexColor(hex),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.black12),
+              CircleAvatar(
+                radius: 19,
+                backgroundColor: const Color(0xFF4A2333),
+                child: Text(
+                  initial,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
                 ),
               ),
-              const SizedBox(width: 5),
-              Text(
-                '$cat • P$patIdx',
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF4A2333),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isReportCard ? const Color(0xFF4A2333) : const Color(0xFFFCE4EC),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            isReportCard ? 'REPORT CARD' : 'PRESET LOOK',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w900,
+                              color: isReportCard ? Colors.amberAccent : const Color(0xFFE91E63),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF0F5),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFF8BBD0)),
+                          ),
+                          child: Text(
+                            toneLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFE91E63),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$authorName • $createdAt',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF7A5C61)),
+                    ),
+                  ],
+                ),
+              ),
+              if (isOwner)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(Icons.more_vert_rounded, color: Color(0xFF4A2333), size: 20),
+                  onSelected: (val) {
+                    if (val == 'delete') _deletePost(post);
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
+                          SizedBox(width: 8),
+                          Text('Hapus Post', style: TextStyle(color: Colors.redAccent)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF4A2333),
+            ),
+          ),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              description,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF7A5C61), height: 1.35),
+            ),
+          ],
+          const SizedBox(height: 12),
+
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFF8BBD0), width: 1.2),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  color: const Color(0xFF6D213C),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, color: Colors.amberAccent, size: 14),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'TONEMATCH LOOK REPORT',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${items.length} Layer • ${(opacityVal * 100).toInt()}%',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                if (isReportCard && (imageBytes != null || (imgUrl != null && imgUrl.isNotEmpty)))
+                  Container(
+                    width: double.infinity,
+                    color: const Color(0xFF1A1417),
+                    child: AspectRatio(
+                      aspectRatio: 3 / 3.6,
+                      child: imageBytes != null
+                          ? Image.memory(
+                              imageBytes,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.center,
+                            )
+                          : Image.network(
+                              imgUrl!,
+                              fit: BoxFit.contain,
+                              alignment: Alignment.center,
+                              errorBuilder: (_, __, ___) => const SizedBox(
+                                height: 180,
+                                child: Center(
+                                  child: Icon(Icons.broken_image_outlined, color: Colors.white54),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+
+                if (items.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'MAKEUP BREAKDOWN',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: Color(0xFF7A5C61),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...items.map((rawItem) {
+                          final item = JsonMap.from(rawItem as Map);
+                          final prod = item['product'] is Map
+                              ? JsonMap.from(item['product'])
+                              : item;
+                          final String hex = (item['color'] ?? '#E91E63').toString();
+                          Color swatchColor = const Color(0xFFE91E63);
+                          try {
+                            swatchColor = Color(int.parse(hex.replaceFirst('#', '0xFF')));
+                          } catch (_) {}
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 7),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF8FA),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFFCE4EC)),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    color: swatchColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.black12),
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${(item['category'] ?? '').toString().toUpperCase()} • ${item['shade_name'] ?? ''} (${item['pattern_label'] ?? 'Pattern 1'})',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFE91E63),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${prod['brand'] ?? ''} — ${prod['product_name'] ?? ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF4A2333),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _formatRupiah(prod['price'] ?? 0),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF4A2333),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                        const Divider(height: 16, color: Color(0xFFF8BBD0)),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Estimasi Total Produk',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF7A5C61),
+                              ),
+                            ),
+                            Text(
+                              _formatRupiah(totalEstimated),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFFE91E63),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          Row(
+            children: [
+              InkWell(
+                onTap: () => _toggleLike(post),
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        color: isLiked ? const Color(0xFFE91E63) : const Color(0xFF7A5C61),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '$likesCount',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: Color(0xFF4A2333),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: () => _toggleSavePost(post),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isSaved ? const Color(0xFFFCE4EC) : Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isSaved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                        size: 16,
+                        color: isSaved ? const Color(0xFFE91E63) : const Color(0xFF4A2333),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        isSaved ? 'Tersimpan' : 'Simpan',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: isSaved ? const Color(0xFFE91E63) : const Color(0xFF4A2333),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFE91E63),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: () {
+                  final Map<String, String> presetLayers = {};
+                  final Map<String, int> presetPatterns = {};
+                  for (final it in items) {
+                    final cat = (it['category'] ?? '').toString();
+                    final col = (it['color'] ?? '').toString();
+                    if (cat.isNotEmpty && col.isNotEmpty) {
+                      presetLayers[cat] = col;
+                      presetPatterns[cat] =
+                          int.tryParse((it['pattern_index'] ?? 0).toString()) ?? 0;
+                    }
+                  }
+                  final rawTone = (post['undertone'] ?? 'all').toString().toLowerCase();
+                  final isFree = rawTone.contains('all') || rawTone.contains('free');
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => VirtualTryOnScreen(
+                        undertone: isFree ? 'all' : rawTone,
+                        isFreeExperiment: isFree,
+                        initialPresetLayers: presetLayers,
+                        initialPresetPatterns: presetPatterns,
+                        initialOpacity: opacityVal,
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.face_retouching_natural, size: 16),
+                label: const Text(
+                  'Coba Look Ini',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 ),
               ),
             ],
           ),
-        );
-      }).toList(),
+        ],
+      ),
     );
   }
 }

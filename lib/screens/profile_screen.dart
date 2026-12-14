@@ -10,6 +10,7 @@ import 'saved_products_screen.dart';
 import 'admin_product_screen.dart';
 import 'super_admin_dashboard_screen.dart';
 import 'auth_screen.dart';
+import 'help_support_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -101,6 +102,15 @@ class ProfileScreenState extends State<ProfileScreen> {
         );
       }
     }
+  }
+
+  void _openHelpSupport(int tabIndex) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => HelpSupportScreen(initialTabIndex: tabIndex),
+      ),
+    );
   }
 
   @override
@@ -238,6 +248,28 @@ class ProfileScreenState extends State<ProfileScreen> {
                   onTap: () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const SavedProductsScreen()));
                   },
+                ),
+
+                const SizedBox(height: 16),
+                const Text('Bantuan & Informasi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                const SizedBox(height: 12),
+
+                _buildMenuTile(
+                  icon: Icons.menu_book_outlined,
+                  title: 'Tutorial Penggunaan Aplikasi',
+                  onTap: () => _openHelpSupport(0),
+                ),
+
+                _buildMenuTile(
+                  icon: Icons.quiz_outlined,
+                  title: 'FAQ (Pertanyaan Umum)',
+                  onTap: () => _openHelpSupport(1),
+                ),
+
+                _buildMenuTile(
+                  icon: Icons.support_agent_rounded,
+                  title: 'Support & Pusat Bantuan',
+                  onTap: () => _openHelpSupport(2),
                 ),
 
                 if (role == 'admin' || role == 'super_admin') ...[

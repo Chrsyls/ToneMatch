@@ -134,7 +134,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   maxLength: 32,
                   decoration: InputDecoration(
                     labelText: 'Nama / Label Orang',
-                    hintText: 'Contoh: $defaultName, Nailah, Klien A',
+                    hintText: 'Contoh: $defaultName, Kirana, Klien A',
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                     prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFFE91E63), size: 20),

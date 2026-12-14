@@ -142,76 +142,43 @@ class CommunityPresetPost {
 }
 
 class CommunityPresetService {
-  static const String _storageKey = 'tonematch_community_presets_v4';
+  static const String _storageKey = 'tonematch_community_presets_v5';
+  static const String _deletedIdsKey = 'tonematch_deleted_community_post_ids';
   static const String baseUrl = 'http://10.4.89.111:8000';
 
-  static List<CommunityPresetPost> _seedDefaultPosts() {
-    return [
-      CommunityPresetPost(
-        id: 'seed_nailah_neutral_1',
-        postType: 'report_card',
-        authorName: 'Nailah',
-        authorUid: 'usr_nailah',
-        presetName: 'Soft Dusty Rose Neutral Look',
-        description:
-            'Hasil Try-On untuk neutral undertone! Perpaduan lipstik dusty rose, blushing nude, dan eyeshadow taupe silk yang natural dipakai sehari-hari.',
-        targetUndertone: 'neutral',
-        layers: {
-          'lipstick': '#C05C67',
-          'blush': '#D97E82',
-          'foundation': '#F4D9C6',
-          'eyeshadow': '#A66F65',
-          'eyeliner': '#6E473B',
-        },
-        patterns: {'lipstick': 0, 'blush': 0, 'foundation': 0, 'eyeshadow': 0, 'eyeliner': 0},
-        opacity: 0.78,
-        breakdownItems: [
-          {
-            'category': 'lipstick',
-            'color': '#C05C67',
-            'shade_name': 'Dusty Rose',
-            'pattern_label': 'Pattern 1',
-            'brand': 'Make Over',
-            'product_name': 'Powerstay Transferproof Matte Lip Cream',
-            'price': 125000,
-          },
-          {
-            'category': 'blush',
-            'color': '#D97E82',
-            'shade_name': 'Blushing Nude',
-            'pattern_label': 'Pattern 1',
-            'brand': 'Emina',
-            'product_name': 'Cheek Lit Pressed Blush On',
-            'price': 45000,
-          },
-          {
-            'category': 'foundation',
-            'color': '#F4D9C6',
-            'shade_name': 'Natural Ivory',
-            'pattern_label': 'Pattern 1',
-            'brand': 'Skintific',
-            'product_name': 'Cover All Perfect Cushion',
-            'price': 159000,
-          },
-          {
-            'category': 'eyeshadow',
-            'color': '#A66F65',
-            'shade_name': 'Taupe Silk',
-            'pattern_label': 'Pattern 1',
-            'brand': 'ESQA',
-            'product_name': 'Goddess Eyeshadow Palette',
-            'price': 135000,
-          },
-        ],
-        likesCount: 38,
-        isSavedToTryOn: true,
-        createdAt: DateTime.now().subtract(const Duration(hours: 2)).toIso8601String(),
-      ),
+  /// Membersihkan sisa cache seeder versi lama (v1 - v4)
+  static Future<void> _cleanupLegacyCache(SharedPreferences prefs) async {
+    const legacyKeys = [
+      'tonematch_community_presets_v1',
+      'tonematch_community_presets_v2',
+      'tonematch_community_presets_v3',
+      'tonematch_community_presets_v4',
     ];
+    for (final key in legacyKeys) {
+      if (prefs.containsKey(key)) {
+        await prefs.remove(key);
+      }
+    }
+  }
+
+  /// Mengecek hak akses hapus postingan berdasarkan role & kepemilikan
+  static bool canDeletePost({
+    required CommunityPresetPost post,
+    required String currentUserUid,
+    required String currentUserRole,
+  }) {
+    final normalizedRole = currentUserRole.trim().toLowerCase();
+    if (normalizedRole == 'super_admin' || normalizedRole == 'admin') {
+      return true;
+    }
+    return post.authorUid.isNotEmpty && post.authorUid == currentUserUid;
   }
 
   static Future<List<CommunityPresetPost>> loadPosts() async {
     final prefs = await SharedPreferences.getInstance();
+    await _cleanupLegacyCache(prefs);
+
+    final Set<String> deletedIds = (prefs.getStringList(_deletedIdsKey) ?? []).toSet();
     List<CommunityPresetPost> localPosts = [];
 
     final String? rawLocal = prefs.getString(_storageKey);
@@ -220,13 +187,9 @@ class CommunityPresetService {
         final decoded = json.decode(rawLocal) as List<dynamic>;
         localPosts = decoded
             .map((e) => CommunityPresetPost.fromJson(JsonMap.from(e)))
+            .where((post) => !deletedIds.contains(post.id))
             .toList();
       } catch (_) {}
-    }
-
-    if (localPosts.isEmpty) {
-      localPosts = _seedDefaultPosts();
-      await savePosts(localPosts);
     }
 
     try {
@@ -238,6 +201,7 @@ class CommunityPresetService {
         if (decoded['success'] == true && decoded['data'] is List) {
           final remotePosts = (decoded['data'] as List)
               .map((e) => CommunityPresetPost.fromJson(JsonMap.from(e)))
+              .where((post) => !deletedIds.contains(post.id))
               .toList();
           final existingIds = localPosts.map((e) => e.id).toSet();
           for (final rp in remotePosts) {
@@ -332,6 +296,55 @@ class CommunityPresetService {
     }
 
     return newPost;
+  }
+
+  /// Menghapus postingan komunitas (untuk super_admin, admin, dan pemilik postingan)
+  static Future<List<CommunityPresetPost>> deletePost({
+    required String postId,
+    required String requesterUid,
+    required String requesterRole,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final posts = await loadPosts();
+
+    final targetIndex = posts.indexWhere((p) => p.id == postId);
+    if (targetIndex == -1) return posts;
+
+    final targetPost = posts[targetIndex];
+    if (!canDeletePost(
+      post: targetPost,
+      currentUserUid: requesterUid,
+      currentUserRole: requesterRole,
+    )) {
+      throw Exception('Anda tidak memiliki izin untuk menghapus postingan ini.');
+    }
+
+    final updated = posts.where((p) => p.id != postId).toList();
+    await savePosts(updated);
+
+    final deletedIds = (prefs.getStringList(_deletedIdsKey) ?? []).toSet()..add(postId);
+    await prefs.setStringList(_deletedIdsKey, deletedIds.toList());
+
+    try {
+      await http
+          .delete(
+            Uri.parse('$baseUrl/api/v1/community/presets/$postId'),
+            headers: {
+              'Content-Type': 'application/json',
+              'X-User-Uid': requesterUid,
+              'X-User-Role': requesterRole,
+            },
+            body: json.encode({
+              'user_uid': requesterUid,
+              'role': requesterRole,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (e) {
+      debugPrint('Sync delete community post offline fallback: $e');
+    }
+
+    return updated;
   }
 
   static Future<List<CommunityPresetPost>> toggleLike(String postId) async {

@@ -9,6 +9,7 @@ import '../widgets/dynamic_background.dart';
 import 'camera_screen.dart';
 import 'result_screen.dart';
 import 'virtual_try_on_screen.dart';
+import 'help_support_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -47,7 +48,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Membuka Virtual Try-On khusus Mode Eksperimen Bebas (bukan Neutral)
   void _openFreeVirtualTryOn() {
     Navigator.push(
       context,
@@ -56,6 +56,15 @@ class _HomeScreenState extends State<HomeScreen> {
           undertone: 'free_experiment',
           isFreeExperiment: true,
         ),
+      ),
+    );
+  }
+
+  void _openHelpSupport({int initialTab = 0}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => HelpSupportScreen(initialTabIndex: initialTab),
       ),
     );
   }
@@ -144,146 +153,191 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           const DynamicBackground(),
           SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.6),
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFE91E63).withOpacity(0.2),
-                            blurRadius: 20,
-                            offset: const Offset(0, 8),
+            child: Stack(
+              children: [
+                Positioned(
+                  top: 12,
+                  right: 16,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                      child: InkWell(
+                        onTap: () => _openHelpSupport(initialTab: 0),
+                        borderRadius: BorderRadius.circular(20),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.5),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: Colors.white.withOpacity(0.75)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.help_outline_rounded,
+                                size: 18,
+                                color: Color(0xFFE91E63),
+                              ),
+                              SizedBox(width: 5),
+                              Text(
+                                'Panduan',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF4A2333),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.6),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(0xFFE91E63).withOpacity(0.2),
+                                blurRadius: 20,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.face_retouching_natural,
+                            size: 72,
+                            color: Color(0xFFE91E63),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        const Text(
+                          'Analisis Undertone',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF4A2333),
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Pindai wajahmu dengan kamera, pilih foto dari galeri, atau coba eksperimen shade secara bebas.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFF7A5C61),
+                            fontSize: 14,
+                            height: 1.5,
+                          ),
+                        ),
+                        const SizedBox(height: 40),
+
+                        if (_isAnalyzing)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(24),
+                            child: BackdropFilter(
+                              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                              child: Container(
+                                padding: const EdgeInsets.all(28),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.65),
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(color: Colors.white, width: 1.5),
+                                ),
+                                child: Column(
+                                  children: const [
+                                    CircularProgressIndicator(color: Color(0xFFE91E63)),
+                                    SizedBox(height: 18),
+                                    Text(
+                                      'VLM AI sedang memproses foto wajahmu...',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF4A2333),
+                                      ),
+                                    ),
+                                    SizedBox(height: 6),
+                                    Text(
+                                      'Mohon tunggu sebentar',
+                                      style: TextStyle(fontSize: 12, color: Color(0xFF7A5C61)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          )
+                        else ...[
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFE91E63),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(double.infinity, 54),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              elevation: 4,
+                            ),
+                            onPressed: _openSmartCamera,
+                            icon: const Icon(Icons.camera_front_rounded),
+                            label: const Text(
+                              'Pindai Wajah',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF4A2333),
+                              backgroundColor: Colors.white.withOpacity(0.45),
+                              side: const BorderSide(color: Color(0xFF4A2333), width: 1.5),
+                              minimumSize: const Size(double.infinity, 54),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            onPressed: _pickFromGallery,
+                            icon: const Icon(Icons.photo_library_outlined),
+                            label: const Text(
+                              'Pilih Foto dari Galeri',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF4A2333),
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(double.infinity, 54),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              elevation: 2,
+                            ),
+                            onPressed: _openFreeVirtualTryOn,
+                            icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFFFC107)),
+                            label: const Text(
+                              'Virtual Try-On Makeup',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
                           ),
                         ],
-                      ),
-                      child: const Icon(
-                        Icons.face_retouching_natural,
-                        size: 72,
-                        color: Color(0xFFE91E63),
-                      ),
+                      ],
                     ),
-                    const SizedBox(height: 24),
-                    const Text(
-                      'Analisis Undertone',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF4A2333),
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Pindai wajahmu dengan kamera, pilih foto dari galeri, atau coba eksperimen shade secara bebas.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Color(0xFF7A5C61),
-                        fontSize: 14,
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 40),
-
-                    if (_isAnalyzing)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                          child: Container(
-                            padding: const EdgeInsets.all(28),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.65),
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: Colors.white, width: 1.5),
-                            ),
-                            child: Column(
-                              children: const [
-                                CircularProgressIndicator(color: Color(0xFFE91E63)),
-                                SizedBox(height: 18),
-                                Text(
-                                  'VLM AI sedang memproses foto wajahmu...',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF4A2333),
-                                  ),
-                                ),
-                                SizedBox(height: 6),
-                                Text(
-                                  'Mohon tunggu sebentar',
-                                  style: TextStyle(fontSize: 12, color: Color(0xFF7A5C61)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      )
-                    else ...[
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFE91E63),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(double.infinity, 54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          elevation: 4,
-                        ),
-                        onPressed: _openSmartCamera,
-                        icon: const Icon(Icons.camera_front_rounded),
-                        label: const Text(
-                          'Pindai Wajah',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF4A2333),
-                          backgroundColor: Colors.white.withOpacity(0.45),
-                          side: const BorderSide(color: Color(0xFF4A2333), width: 1.5),
-                          minimumSize: const Size(double.infinity, 54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        onPressed: _pickFromGallery,
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text(
-                          'Pilih Foto dari Galeri',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF4A2333),
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(double.infinity, 54),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          elevation: 2,
-                        ),
-                        onPressed: _openFreeVirtualTryOn,
-                        icon: const Icon(Icons.color_lens_outlined, color: Color(0xFFFFC107)),
-                        label: const Text(
-                          'Virtual Try-On Makeup',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ],

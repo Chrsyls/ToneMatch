@@ -1,45 +1,42 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../services/community_preset_service.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'community_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
 typedef StringMap = Map<String, String>;
 
 class VirtualTryOnScreen extends StatefulWidget {
   final String undertone;
+  final bool isFreeExperiment;
   final String? initialCategory;
   final String? initialColorHex;
   final String? initialProductName;
-  final bool isFreeExperiment;
-
   final Map<String, String>? initialPresetLayers;
   final Map<String, int>? initialPresetPatterns;
-  final String? initialPresetName;
   final double? initialOpacity;
 
   const VirtualTryOnScreen({
     super.key,
     required this.undertone,
+    this.isFreeExperiment = false,
     this.initialCategory,
     this.initialColorHex,
     this.initialProductName,
-    this.isFreeExperiment = false,
     this.initialPresetLayers,
     this.initialPresetPatterns,
-    this.initialPresetName,
     this.initialOpacity,
   });
 
@@ -47,43 +44,29 @@ class VirtualTryOnScreen extends StatefulWidget {
   State<VirtualTryOnScreen> createState() => _VirtualTryOnScreenState();
 }
 
-class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBindingObserver {
+class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
+    with WidgetsBindingObserver {
   WebViewController? _controller;
-  final ImagePicker _imagePicker = ImagePicker();
-
-  bool _isPermissionGranted = false;
   bool _isEngineLoading = true;
-
-  bool _isPanelExpanded = true;
+  bool _isPermissionGranted = false;
   bool _isComparingBefore = false;
   bool _isMirrorLocked = true;
-  bool _isCapturing = false;
   bool _showFlashEffect = false;
 
+  final ImagePicker _imagePicker = ImagePicker();
   bool _isUploadedImageMode = false;
   bool _isValidatingUpload = false;
 
   final GlobalKey _reportCardKey = GlobalKey();
-
-  List<dynamic> _apiProducts = [];
-  List<CommunityPresetPost> _communitySavedPresets = [];
-  JsonMap? _matchedProduct;
-  String _currentUid = 'usr_dummy_01';
-  final String _localBaseUrl = 'http://10.4.89.111:8000';
   final String _sdkBaseUrl = 'https://makeup.tonematch.web.id/filter_baru/';
+  final String baseUrl = 'http://10.4.89.111:8000';
 
-  bool get _isFreeExperiment =>
-      widget.isFreeExperiment || widget.undertone.toLowerCase() == 'free_experiment';
+  String _currentUid = 'usr_dummy_01';
+  String _currentUserName = 'User ToneMatch';
+  List<JsonMap> _backendProducts = [];
+  JsonMap? _matchedProduct;
 
-  String _experimentMode = 'preset';
-  double _customRed = 224;
-  double _customGreen = 90;
-  double _customBlue = 71;
-
-  static const double _defaultMakeupOpacity = 0.80;
-  double _makeupOpacity = _defaultMakeupOpacity;
-
-  String _selectedCategory = 'lipstick';
+  late String _selectedCategory;
   String? _selectedColor;
 
   final Map<String, String?> _activeMakeupStates = {
@@ -103,12 +86,44 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
   };
 
   final Map<String, List<JsonMap>> _sdkPatternsByCategory = {
-    'lipstick': [],
-    'blush': [],
-    'foundation': [],
-    'eyeshadow': [],
-    'eyeliner': [],
+    'lipstick': [
+      {'index': 0, 'label': 'Pattern 1', 'image': null},
+      {'index': 1, 'label': 'Pattern 2', 'image': null},
+      {'index': 2, 'label': 'Pattern 3', 'image': null},
+      {'index': 3, 'label': 'Pattern 4', 'image': null},
+    ],
+    'blush': [
+      {'index': 0, 'label': 'Pattern 1', 'image': null},
+      {'index': 1, 'label': 'Pattern 2', 'image': null},
+      {'index': 2, 'label': 'Pattern 3', 'image': null},
+    ],
+    'foundation': [
+      {'index': 0, 'label': 'Pattern 1', 'image': null},
+      {'index': 1, 'label': 'Pattern 2', 'image': null},
+    ],
+    'eyeshadow': [
+      {'index': 0, 'label': 'Pattern 1', 'image': null},
+      {'index': 1, 'label': 'Pattern 2', 'image': null},
+      {'index': 2, 'label': 'Pattern 3', 'image': null},
+    ],
+    'eyeliner': [
+      {'index': 0, 'label': 'Pattern 1', 'image': null},
+      {'index': 1, 'label': 'Pattern 2', 'image': null},
+      {'index': 2, 'label': 'Pattern 3', 'image': null},
+    ],
   };
+
+  static const double _defaultMakeupOpacity = 0.80;
+  double _makeupOpacity = _defaultMakeupOpacity;
+
+  int _activeControlTab = 0;
+  bool _isPanelExpanded = true;
+
+  String _experimentMode = 'preset';
+  double _customRed = 216;
+  double _customGreen = 67;
+  double _customBlue = 104;
+  List<JsonMap> _communityPresets = [];
 
   final List<StringMap> _categories = [
     {'id': 'lipstick', 'label': 'Lipstick'},
@@ -118,780 +133,795 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     {'id': 'eyeliner', 'label': 'Eyeliner'},
   ];
 
-  List<JsonMap> _getPatternsForCategory(String category) {
-    final loaded = _sdkPatternsByCategory[category];
-    if (loaded != null && loaded.isNotEmpty) {
-      return loaded;
-    }
-    return [
-      {'index': 0, 'label': 'Pattern 1', 'image': null},
-      {'index': 1, 'label': 'Pattern 2', 'image': null},
-      {'index': 2, 'label': 'Pattern 3', 'image': null},
-      {'index': 3, 'label': 'Pattern 4', 'image': null},
-    ];
-  }
-
-  String _getPatternLabelFor(String category, int patternIdx) {
-    final patterns = _getPatternsForCategory(category);
-    for (var p in patterns) {
-      if ((p['index'] as int?) == patternIdx) {
-        return p['label'].toString();
-      }
-    }
-    return 'Pattern ${patternIdx + 1}';
-  }
-
-  List<JsonMap> get _makeupTemplates {
-    String targetTone = widget.undertone.toLowerCase();
-    if (_isFreeExperiment) {
-      if (_experimentMode == 'warm') {
-        targetTone = 'warm';
-      } else if (_experimentMode == 'cool') {
-        targetTone = 'cool';
-      } else if (_experimentMode == 'neutral') {
-        targetTone = 'neutral';
-      } else {
-        targetTone = 'all_preset';
-      }
-    }
-
-    final List<JsonMap> communityItems = _communitySavedPresets.map((cp) {
-      return <String, dynamic>{
-        'name': '★ ${cp.presetName}',
-        'layers': cp.layers,
-        'patterns': cp.patterns,
-        'opacity': cp.opacity,
-        'is_community': true,
-      };
-    }).toList();
-
-    List<JsonMap> builtIn;
-    if (targetTone == 'warm') {
-      builtIn = [
-        {'name': 'Latina Baddie', 'layers': {'lipstick': '#8C1D18', 'blush': '#A84A38', 'foundation': '#D6A473', 'eyeshadow': '#542A1C', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Arabic Glam', 'layers': {'lipstick': '#915B32', 'blush': '#B86A50', 'foundation': '#E5B88B', 'eyeshadow': '#AD5D3B', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Sunkissed Igari', 'layers': {'lipstick': '#E8523A', 'blush': '#E86842', 'foundation': '#F3D6B6', 'eyeshadow': '#D48B6A', 'eyeliner': '#5C3A21'}},
-        {'name': 'Warm Sunset', 'layers': {'lipstick': '#E05A47', 'blush': '#D96B43', 'foundation': '#E5B88B', 'eyeshadow': '#B55239', 'eyeliner': '#4A3525'}},
-        {'name': 'Golden Glow', 'layers': {'lipstick': '#C67B5C', 'blush': '#E08A68', 'foundation': '#F3D6B6', 'eyeshadow': '#C68B59', 'eyeliner': '#1A1A1A'}},
-      ];
-    } else if (targetTone == 'cool') {
-      builtIn = [
-        {'name': 'Siren Eyes', 'layers': {'lipstick': '#8E2457', 'blush': '#A83B5E', 'foundation': '#E5B8A8', 'eyeshadow': '#3E4E6C', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Soft Goth', 'layers': {'lipstick': '#590822', 'blush': '#821D48', 'foundation': '#FCE8E1', 'eyeshadow': '#3D1430', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Douyin Doll', 'layers': {'lipstick': '#E35D82', 'blush': '#F08CAE', 'foundation': '#FDF0EC', 'eyeshadow': '#E8B4C8', 'eyeliner': '#4A1A4B'}},
-        {'name': 'Berry Chic', 'layers': {'lipstick': '#B4002E', 'blush': '#C85A7C', 'foundation': '#ECC4B2', 'eyeshadow': '#8E44AD', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Cool Mauve', 'layers': {'lipstick': '#7A1C4B', 'blush': '#B95C82', 'foundation': '#F7DFD4', 'eyeshadow': '#7D4E6D', 'eyeliner': '#33333D'}},
-      ];
-    } else if (targetTone == 'neutral') {
-      builtIn = [
-        {'name': 'Clean Girl', 'layers': {'lipstick': '#C86D73', 'blush': '#E89296', 'foundation': '#F4D9C6', 'eyeshadow': '#D8B4A0', 'eyeliner': '#6E473B'}},
-        {'name': 'Mob Wife Glam', 'layers': {'lipstick': '#73242B', 'blush': '#964B54', 'foundation': '#DCB294', 'eyeshadow': '#47302B', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Y2K Grunge', 'layers': {'lipstick': '#5E2420', 'blush': '#8C3B54', 'foundation': '#EBCAB3', 'eyeshadow': '#5E4B4E', 'eyeliner': '#262626'}},
-        {'name': 'Natural Neutral', 'layers': {'lipstick': '#C05C67', 'blush': '#B56B60', 'foundation': '#F4D9C6', 'eyeshadow': '#A84A5C', 'eyeliner': '#33333D'}},
-      ];
-    } else {
-      builtIn = [
-        {'name': 'Clean Girl', 'layers': {'lipstick': '#C86D73', 'blush': '#E89296', 'foundation': '#F4D9C6', 'eyeshadow': '#D8B4A0', 'eyeliner': '#6E473B'}},
-        {'name': 'Douyin Doll', 'layers': {'lipstick': '#E35D82', 'blush': '#F08CAE', 'foundation': '#FDF0EC', 'eyeshadow': '#E8B4C8', 'eyeliner': '#4A1A4B'}},
-        {'name': 'Latina Baddie', 'layers': {'lipstick': '#8C1D18', 'blush': '#A84A38', 'foundation': '#D6A473', 'eyeshadow': '#542A1C', 'eyeliner': '#1A1A1A'}},
-        {'name': 'Igari Blush', 'layers': {'lipstick': '#E05A47', 'blush': '#EA6A57', 'foundation': '#F3D6B6', 'eyeshadow': '#C96A50', 'eyeliner': '#5A1A32'}},
-        {'name': 'Siren Eyes', 'layers': {'lipstick': '#8E2457', 'blush': '#A83B5E', 'foundation': '#E5B8A8', 'eyeshadow': '#3E4E6C', 'eyeliner': '#1A1A1A'}},
-      ];
-    }
-
-    return [...communityItems, ...builtIn];
-  }
+  bool get _isFreeExperiment =>
+      widget.isFreeExperiment || widget.undertone.toLowerCase() == 'all';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final String initCat = (widget.initialCategory ?? 'lipstick').toLowerCase();
-    _selectedCategory = _activeMakeupStates.containsKey(initCat) ? initCat : 'lipstick';
+
+    final initCat = (widget.initialCategory ?? 'lipstick').toLowerCase();
+    _selectedCategory =
+        _activeMakeupStates.containsKey(initCat) ? initCat : 'lipstick';
 
     if (widget.initialOpacity != null) {
       _makeupOpacity = widget.initialOpacity!.clamp(0.1, 1.0);
     }
 
-    if (widget.initialPresetLayers != null && widget.initialPresetLayers!.isNotEmpty) {
+    if (widget.initialPresetLayers != null &&
+        widget.initialPresetLayers!.isNotEmpty) {
       widget.initialPresetLayers!.forEach((cat, hex) {
-        final lowerCat = cat.toLowerCase();
-        if (_activeMakeupStates.containsKey(lowerCat)) {
-          _activeMakeupStates[lowerCat] = hex;
-          if (widget.initialPresetPatterns != null && widget.initialPresetPatterns!.containsKey(lowerCat)) {
-            _activeMakeupPatterns[lowerCat] = widget.initialPresetPatterns![lowerCat]!;
+        if (_activeMakeupStates.containsKey(cat)) {
+          _activeMakeupStates[cat] = hex;
+          if (widget.initialPresetPatterns != null &&
+              widget.initialPresetPatterns!.containsKey(cat)) {
+            _activeMakeupPatterns[cat] = widget.initialPresetPatterns![cat] ?? 0;
           }
         }
       });
-      final firstActiveCat = _activeMakeupStates.entries
-          .firstWhere((e) => e.value != null, orElse: () => const MapEntry('lipstick', null))
-          .key;
-      _selectedCategory = firstActiveCat;
       _selectedColor = _activeMakeupStates[_selectedCategory];
-    } else if (widget.initialColorHex != null) {
+    } else if (widget.initialColorHex != null &&
+        widget.initialColorHex!.isNotEmpty) {
       _selectedColor = widget.initialColorHex;
-      _activeMakeupStates[_selectedCategory] = _selectedColor;
+      _activeMakeupStates[_selectedCategory] = widget.initialColorHex;
     }
 
-    _loadCommunityPresetsForMode();
-    _fetchProductsFromBackend();
+    _loadUserAndProducts();
     _initCameraPermissionAndWebView();
   }
 
-  Future<void> _loadCommunityPresetsForMode() async {
-    final String mode = _isFreeExperiment ? _experimentMode : widget.undertone;
-    final list = await CommunityPresetService.getSavedPresetsForTryOn(mode);
-    if (mounted) {
-      setState(() => _communitySavedPresets = list);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_controller == null) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _controller!.runJavaScript(
+          "if(window.onAppBackgrounded) window.onAppBackgrounded();");
+    } else if (state == AppLifecycleState.resumed) {
+      _controller!.runJavaScript(
+          "if(window.onAppResumed) window.onAppResumed();");
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller?.runJavaScript("if(window.cleanupToneMatchEngine) window.cleanupToneMatchEngine();");
+    _controller?.runJavaScript(
+        "if(window.cleanupToneMatchEngine) window.cleanupToneMatchEngine();");
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_controller == null) return;
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
-      _controller!.runJavaScript("if(window.onAppBackgrounded) window.onAppBackgrounded();");
-    } else if (state == AppLifecycleState.resumed) {
-      _controller!.runJavaScript("if(window.onAppResumed) window.onAppResumed();");
-      Future.delayed(const Duration(milliseconds: 350), () {
-        if (mounted && _activeMakeupStates.values.any((e) => e != null)) {
-          _syncLayersToSdk();
-        }
-      });
+  List<JsonMap> get _makeupTemplates {
+    final tone = _isFreeExperiment
+        ? _experimentMode
+        : widget.undertone.toLowerCase();
+
+    final List<JsonMap> builtIn;
+    if (tone == 'warm') {
+      builtIn = [
+        {
+          'name': 'Sunlit Peach',
+          'layers': {
+            'lipstick': '#E05A47',
+            'blush': '#F48B72',
+            'foundation': '#E5B88B',
+            'eyeshadow': '#E28B6B',
+            'eyeliner': '#4A3525',
+          }
+        },
+        {
+          'name': 'Terracotta Glam',
+          'layers': {
+            'lipstick': '#B83B2A',
+            'blush': '#D96B43',
+            'foundation': '#D6A473',
+            'eyeshadow': '#AD5D3B',
+            'eyeliner': '#1A1A1A',
+          }
+        },
+        {
+          'name': 'Golden Natural',
+          'layers': {
+            'lipstick': '#F27961',
+            'blush': '#EA6A57',
+            'foundation': '#F3D6B6',
+            'eyeshadow': '#E5C39C',
+            'eyeliner': '#6E473B',
+          }
+        },
+      ];
+    } else if (tone == 'cool') {
+      builtIn = [
+        {
+          'name': 'Rose Petal',
+          'layers': {
+            'lipstick': '#D94E78',
+            'blush': '#F285A2',
+            'foundation': '#ECC4B2',
+            'eyeshadow': '#E8B4C8',
+            'eyeliner': '#262626',
+          }
+        },
+        {
+          'name': 'Berry Velvet',
+          'layers': {
+            'lipstick': '#8E2457',
+            'blush': '#C85A7C',
+            'foundation': '#E5B8A8',
+            'eyeshadow': '#8E44AD',
+            'eyeliner': '#1A1A1A',
+          }
+        },
+        {
+          'name': 'Icy Chic',
+          'layers': {
+            'lipstick': '#E35D82',
+            'blush': '#F08CAE',
+            'foundation': '#F7DFD4',
+            'eyeshadow': '#D48BA8',
+            'eyeliner': '#1B2845',
+          }
+        },
+      ];
+    } else {
+      builtIn = [
+        {
+          'name': 'Soft Mauve',
+          'layers': {
+            'lipstick': '#A84A5C',
+            'blush': '#C05C67',
+            'foundation': '#E2B89A',
+            'eyeshadow': '#A66F65',
+            'eyeliner': '#262626',
+          }
+        },
+        {
+          'name': 'Everyday Nude',
+          'layers': {
+            'lipstick': '#B56B60',
+            'blush': '#D97E82',
+            'foundation': '#F4D9C6',
+            'eyeshadow': '#D8B4A0',
+            'eyeliner': '#5C3A21',
+          }
+        },
+        {
+          'name': 'Evening Glam',
+          'layers': {
+            'lipstick': '#73242B',
+            'blush': '#964B54',
+            'foundation': '#CCA07C',
+            'eyeshadow': '#8D4E3F',
+            'eyeliner': '#1A1A1A',
+          }
+        },
+      ];
     }
+
+    return [...builtIn, ..._communityPresets];
   }
 
-  String _formatRupiah(dynamic price) {
-    final currencyFormatter = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
-    double parsedPrice = double.tryParse(price.toString()) ?? 0.0;
-    return currencyFormatter.format(parsedPrice);
+  List<JsonMap> _getPatternsForCategory(String category) {
+    return _sdkPatternsByCategory[category] ??
+        [
+          {'index': 0, 'label': 'Pattern 1', 'image': null},
+          {'index': 1, 'label': 'Pattern 2', 'image': null},
+        ];
+  }
+
+  String _getPatternLabelFor(String category, int patternIdx) {
+    final list = _getPatternsForCategory(category);
+    for (final item in list) {
+      if ((item['index'] as int?) == patternIdx) {
+        return item['label'].toString();
+      }
+    }
+    return 'Pattern ${patternIdx + 1}';
+  }
+
+  Future<void> _loadUserAndProducts() async {
+    final prefs = await SharedPreferences.getInstance();
+    _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
+    _currentUserName = prefs.getString('user_name') ??
+        prefs.getString('name') ??
+        'User ToneMatch';
+    await Future.wait([
+      _fetchProductsFromBackend(),
+      _loadCommunityPresetsForMode(),
+    ]);
   }
 
   Future<void> _fetchProductsFromBackend() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
-
-      String targetTone = widget.undertone.toLowerCase();
+      String queryTone = widget.undertone.toLowerCase();
       if (_isFreeExperiment) {
-        if (_experimentMode == 'warm') {
-          targetTone = 'warm';
-        } else if (_experimentMode == 'cool') {
-          targetTone = 'cool';
-        } else if (_experimentMode == 'neutral') {
-          targetTone = 'neutral';
-        } else {
-          targetTone = 'neutral';
-        }
+        queryTone = (_experimentMode == 'warm' ||
+                _experimentMode == 'cool' ||
+                _experimentMode == 'neutral')
+            ? _experimentMode
+            : 'all';
       }
 
-      final response = await http
-          .get(Uri.parse('$_localBaseUrl/api/v1/recommendations/$targetTone?user_id=$_currentUid'))
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode == 200) {
-        final decoded = json.decode(response.body);
-        if (decoded['success'] == true && mounted) {
-          setState(() {
-            _apiProducts = decoded['data'] ?? [];
+      final uri = Uri.parse(
+          '$baseUrl/api/v1/products?undertone=$queryTone&user_uid=$_currentUid');
+      final res = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = json.decode(res.body);
+        if (decoded['success'] == true && decoded['data'] is List) {
+          if (mounted) {
+            setState(() {
+              _backendProducts = (decoded['data'] as List)
+                  .map((e) => JsonMap.from(e as Map))
+                  .toList();
+            });
             _updateMatchedProduct();
-          });
-          return;
+          }
         }
       }
-      _updateMatchedProduct();
     } catch (e) {
-      debugPrint("Gagal mengambil produk API: $e");
-      _updateMatchedProduct();
+      debugPrint('Error fetch products in Try-On: $e');
+      if (mounted) _updateMatchedProduct();
     }
   }
 
-  String _getCurrentShadeName(String category, String? colorHex) {
-    final List<StringMap> palettes = _getPalettesForCategory(category);
-    if (colorHex != null) {
-      for (var item in palettes) {
-        if (item['hex'].toString().toLowerCase() == colorHex.toLowerCase()) {
-          return item['name'].toString();
+  Future<void> _loadCommunityPresetsForMode() async {
+    try {
+      String toneParam = widget.undertone.toLowerCase();
+      if (_isFreeExperiment) {
+        toneParam = (_experimentMode == 'warm' ||
+                _experimentMode == 'cool' ||
+                _experimentMode == 'neutral')
+            ? _experimentMode
+            : 'all';
+      }
+
+      final res = await http
+          .get(Uri.parse(
+              '$baseUrl/api/v1/community/posts?post_type=preset&undertone=$toneParam&user_uid=$_currentUid'))
+          .timeout(const Duration(seconds: 6));
+
+      if (res.statusCode == 200) {
+        final decoded = json.decode(res.body);
+        if (decoded['success'] == true && decoded['data'] is List) {
+          final List<JsonMap> parsed = [];
+          for (final raw in decoded['data']) {
+            final item = JsonMap.from(raw as Map);
+            final itemsList = item['items'] is List ? item['items'] : [];
+            final Map<String, String> layers = {};
+            final Map<String, int> patterns = {};
+            for (final layerRaw in itemsList) {
+              if (layerRaw is Map) {
+                final cat = (layerRaw['category'] ?? '').toString();
+                final col = (layerRaw['color'] ?? '').toString();
+                if (cat.isNotEmpty && col.isNotEmpty) {
+                  layers[cat] = col;
+                  patterns[cat] =
+                      int.tryParse((layerRaw['pattern_index'] ?? 0).toString()) ??
+                          0;
+                }
+              }
+            }
+            if (layers.isNotEmpty) {
+              parsed.add({
+                'name': '★ ${item['title'] ?? 'Community Look'}',
+                'layers': layers,
+                'patterns': patterns,
+                'opacity': item['opacity'] ?? 0.80,
+                'is_community': true,
+              });
+            }
+          }
+          if (mounted) {
+            setState(() => _communityPresets = parsed);
+          }
         }
       }
-      return colorHex.toUpperCase();
+    } catch (e) {
+      debugPrint('Error load community presets: $e');
     }
-    return palettes.isNotEmpty ? palettes.first['name'].toString() : 'Default Shade';
   }
 
-  JsonMap _getFallbackProductForCategory(String category, String shadeName) {
-    final String activeTone = _isFreeExperiment
-        ? (_experimentMode == 'warm' || _experimentMode == 'cool' || _experimentMode == 'neutral'
-            ? _experimentMode.toUpperCase()
-            : 'ALL TONE')
-        : widget.undertone.toUpperCase();
-
-    if (category == 'lipstick') {
+  JsonMap _getFallbackProductForCategory(String cat, String shadeName) {
+    final c = cat.toLowerCase();
+    if (c == 'lipstick') {
       return {
-        'product_id': 'fallback_lip',
-        'brand': 'Wardah / Make Over',
-        'product_name': 'Colorfit Velvet Matte Lip Mousse - $shadeName',
-        'price': 79000,
-        'undertone': activeTone,
-        'image_url': null,
+        'product_id': 'fb_lip_01',
+        'brand': 'Emina',
+        'product_name': 'Emina Creamatte Lip Cream ($shadeName)',
+        'category': 'lipstick',
+        'price': 47500,
+        'undertone': widget.undertone,
+        'image_url': '',
         'is_saved': false,
       };
-    } else if (category == 'blush') {
+    } else if (c == 'blush') {
       return {
-        'product_id': 'fallback_blush',
-        'brand': 'Emina / Somethinc',
-        'product_name': 'Cheek Lit Pressed Blush On - $shadeName',
-        'price': 45000,
-        'undertone': activeTone,
-        'image_url': null,
+        'product_id': 'fb_blush_01',
+        'brand': 'Maybelline',
+        'product_name': 'Maybelline Fit Me Blush ($shadeName)',
+        'category': 'blush',
+        'price': 159495,
+        'undertone': widget.undertone,
+        'image_url': '',
         'is_saved': false,
       };
-    } else if (category == 'foundation') {
+    } else if (c == 'foundation') {
       return {
-        'product_id': 'fallback_found',
-        'brand': 'Skintific',
-        'product_name': 'Cover All Perfect Cushion - $shadeName',
-        'price': 159000,
-        'undertone': activeTone,
-        'image_url': null,
+        'product_id': 'fb_found_01',
+        'brand': 'Instaperfect',
+        'product_name': 'Instaperfect Mineralight Matte Cushion ($shadeName)',
+        'category': 'foundation',
+        'price': 175000,
+        'undertone': widget.undertone,
+        'image_url': '',
         'is_saved': false,
       };
-    } else if (category == 'eyeshadow') {
+    } else if (c == 'eyeshadow') {
       return {
-        'product_id': 'fallback_eye',
-        'brand': 'ESQA',
-        'product_name': 'Goddess Eyeshadow Palette - $shadeName',
-        'price': 135000,
-        'undertone': activeTone,
-        'image_url': null,
+        'product_id': 'fb_eye_01',
+        'brand': 'Instaperfect',
+        'product_name': 'Instaperfect Hypergetic Eyeshadow ($shadeName)',
+        'category': 'eyeshadow',
+        'price': 92000,
+        'undertone': widget.undertone,
+        'image_url': '',
         'is_saved': false,
       };
     } else {
       return {
-        'product_id': 'fallback_liner',
-        'brand': 'Maybelline',
-        'product_name': 'Hyper Sharp Power Waterproof Eyeliner - $shadeName',
-        'price': 99000,
-        'undertone': activeTone,
-        'image_url': null,
+        'product_id': 'fb_liner_01',
+        'brand': 'Instaperfect',
+        'product_name': 'Instaperfect Hypergetic Eyeliner ($shadeName)',
+        'category': 'eyeliner',
+        'price': 92000,
+        'undertone': widget.undertone,
+        'image_url': '',
         'is_saved': false,
       };
     }
   }
 
-  JsonMap _findProductMatchFor(String category, String colorHex) {
-    final String shadeName = _getCurrentShadeName(category, colorHex).toLowerCase();
+  JsonMap _findProductMatchFor(String cat, String hexColor) {
+    final shadeName = _getCurrentShadeName(cat, hexColor);
+    final catProducts = _backendProducts
+        .where((p) =>
+            (p['category'] ?? '').toString().toLowerCase() ==
+            cat.toLowerCase())
+        .toList();
 
-    if (_apiProducts.isEmpty) {
-      return _getFallbackProductForCategory(category, shadeName.toUpperCase());
+    if (catProducts.isEmpty) {
+      return _getFallbackProductForCategory(cat, shadeName);
     }
 
-    final List<dynamic> categoryMatches = _apiProducts.where((prod) {
-      final name = (prod['product_name'] ?? '').toString().toLowerCase();
-      if (category == 'lipstick') {
-        return (name.contains('lip') || name.contains('tint') || name.contains('gloss') || name.contains('rouge')) &&
-            !name.contains('eye') &&
-            !name.contains('cheek');
-      } else if (category == 'blush') {
-        return name.contains('blush') || name.contains('cheek') || name.contains('flush');
-      } else if (category == 'foundation') {
-        return name.contains('cushion') || name.contains('foundation') || name.contains('base') || name.contains('powder');
-      } else if (category == 'eyeshadow') {
-        return name.contains('eye') || name.contains('shadow') || name.contains('palette') || name.contains('crayon');
-      } else if (category == 'eyeliner') {
-        return name.contains('liner') || name.contains('pen') || name.contains('kohl') || name.contains('pencil');
-      }
-      return false;
-    }).toList();
-
-    if (categoryMatches.isEmpty) {
-      return _getFallbackProductForCategory(category, shadeName.toUpperCase());
-    }
-
-    dynamic bestMatch = categoryMatches.first;
-    for (var prod in categoryMatches) {
-      final name = (prod['product_name'] ?? '').toString().toLowerCase();
-      final words = shadeName.split(' ');
-      if (words.any((w) => w.length > 2 && name.contains(w))) {
-        bestMatch = prod;
-        break;
+    for (final p in catProducts) {
+      final pHex = (p['color_hex'] ?? p['hex'] ?? '').toString().toLowerCase();
+      if (pHex.isNotEmpty && pHex == hexColor.toLowerCase()) {
+        return p;
       }
     }
-    return JsonMap.from(bestMatch as Map);
+
+    final int hashIndex =
+        hexColor.codeUnits.fold(0, (a, b) => a + b) % catProducts.length;
+    return catProducts[hashIndex];
   }
 
   void _updateMatchedProduct() {
-    String? activeColor = _activeMakeupStates[_selectedCategory] ?? _selectedColor;
-    if (activeColor == null) {
-      setState(() {
-        _matchedProduct = _getFallbackProductForCategory(_selectedCategory, "Default");
-      });
+    final activeHex =
+        _activeMakeupStates[_selectedCategory] ?? _selectedColor;
+    if (activeHex == null) {
+      setState(() => _matchedProduct = null);
       return;
     }
     setState(() {
-      _matchedProduct = _findProductMatchFor(_selectedCategory, activeColor);
+      _matchedProduct = _findProductMatchFor(_selectedCategory, activeHex);
     });
   }
 
-  Future<void> _launchMarketplace(String platform, String productName, String brand) async {
-    final query = Uri.encodeComponent('$brand $productName');
-    String url = platform == 'shopee'
-        ? 'https://shopee.co.id/search?keyword=$query'
-        : 'https://www.tokopedia.com/search?st=product&q=$query';
+  String _getCurrentShadeName(String cat, String? hex) {
+    if (hex == null) return 'Natural';
+    final palettes = _getPalettesForCategory(cat);
+    for (final p in palettes) {
+      if (p['hex']?.toLowerCase() == hex.toLowerCase()) {
+        return p['name'] ?? 'Custom Shade';
+      }
+    }
+    return hex.toUpperCase();
+  }
+
+  String _formatRupiah(dynamic val) {
+    final num number = val is num ? val : (num.tryParse(val.toString()) ?? 0);
+    final str = number.toInt().toString();
+    final reg = RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))');
+    return 'Rp ${str.replaceAllMapped(reg, (Match m) => '${m[1]}.')}';
+  }
+
+  Future<void> _launchMarketplace(
+      String platform, String productName, String brand) async {
+    final q = Uri.encodeComponent('$brand $productName');
+    final uri = platform == 'shopee'
+        ? Uri.parse('https://shopee.co.id/search?keyword=$q')
+        : Uri.parse('https://www.tokopedia.com/search?st=product&q=$q');
     try {
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {}
   }
 
-  Future<void> _toggleSaveProduct(String productId, bool isCurrentlySaved) async {
-    if (productId.startsWith('fallback_')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Produk ditandai ke favorit! ❤️')),
-      );
-      return;
-    }
+  Future<void> _toggleSaveProduct(String productId, bool currentSaved) async {
     try {
-      http.Response response;
-      if (isCurrentlySaved) {
-        response = await http.delete(Uri.parse('$_localBaseUrl/api/v1/favorites/$_currentUid/$productId'));
-      } else {
-        response = await http.post(
-          Uri.parse('$_localBaseUrl/api/v1/favorites'),
-          headers: {"Content-Type": "application/json"},
-          body: json.encode({"user_id": _currentUid, "product_id": productId}),
-        );
-      }
-      if (response.statusCode == 200) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(isCurrentlySaved ? 'Dihapus dari tersimpan' : 'Disimpan ke favorit! ❤️')),
-          );
-        }
-        _fetchProductsFromBackend();
-      }
-    } catch (e) {
+      await http.post(
+        Uri.parse('$baseUrl/api/v1/products/$productId/save'),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Uid': _currentUid,
+        },
+        body: jsonEncode({'user_uid': _currentUid}),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gagal mengubah status simpan')),
+          SnackBar(
+            content: Text(currentSaved
+                ? 'Dihapus dari daftar produk favorit'
+                : 'Produk disimpan ke favorit!'),
+            backgroundColor: const Color(0xFF4A2333),
+          ),
         );
       }
-    }
+      _fetchProductsFromBackend();
+    } catch (_) {}
   }
 
-  // ===========================================================================
-  // UPLOAD IMAGE TRY-ON
-  // ===========================================================================
-
   Future<void> _pickAndValidateUploadImage() async {
-    if (_controller == null || _isValidatingUpload) return;
-
     try {
-      final XFile? pickedFile = await _imagePicker.pickImage(
+      final XFile? picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         maxWidth: 1280,
-        maxHeight: 1280,
+        maxHeight: 1600,
         imageQuality: 90,
       );
-      if (pickedFile == null) return;
+      if (picked == null) return;
 
       setState(() => _isValidatingUpload = true);
+      final bytes = await picked.readAsBytes();
+      final b64 = base64Encode(bytes);
+      final mime =
+          picked.path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final dataUrl = 'data:$mime;base64,$b64';
 
-      final Uint8List imageBytes = await pickedFile.readAsBytes();
-      final String base64Image = base64Encode(imageBytes);
-      final String ext = pickedFile.path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-      final String dataUrl = 'data:$ext;base64,$base64Image';
-
-      final String encodedDataUrl = jsonEncode(dataUrl);
-      await _controller!.runJavaScript(
-        "if(window.validateAndApplyUploadedImage) window.validateAndApplyUploadedImage($encodedDataUrl);",
-      );
+      _controller?.runJavaScript(
+          "if(window.validateAndApplyUploadedImage) window.validateAndApplyUploadedImage(${jsonEncode(dataUrl)});");
     } catch (e) {
-      debugPrint('Gagal memilih gambar upload: $e');
       if (mounted) {
         setState(() => _isValidatingUpload = false);
-        _showUploadRuleViolationDialog(
-          title: 'Gagal Memuat Foto',
-          reason: 'Terjadi kesalahan saat membaca file gambar dari galeri. Silakan pilih foto lain.',
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Gagal membuka galeri: $e'),
+              backgroundColor: Colors.redAccent),
         );
       }
     }
   }
 
   void _switchBackToLiveCamera() {
-    if (_controller == null) return;
     setState(() {
       _isUploadedImageMode = false;
       _isMirrorLocked = true;
     });
-    _controller!.runJavaScript("if(window.restoreLiveCameraMode) window.restoreLiveCameraMode();");
-    Future.delayed(const Duration(milliseconds: 450), () {
-      if (mounted) _syncLayersToSdk();
-    });
+    _controller?.runJavaScript(
+        "if(window.restoreLiveCameraMode) window.restoreLiveCameraMode();");
   }
 
-  void _showUploadRuleViolationDialog({required String title, required String reason}) {
-    if (!mounted) return;
+  void _showUploadRuleViolationDialog(
+      {required String title, required String reason}) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1F181C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFE91E63), width: 1.2),
-        ),
-        title: Row(
-          children: [
-            const Icon(Icons.face_retouching_off_rounded, color: Color(0xFFFF80AB), size: 24),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          reason,
-          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(title,
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+        content: Text(reason),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: Colors.white60)),
-          ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE91E63),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _pickAndValidateUploadImage();
-            },
-            child: const Text('Pilih Foto Lain', style: TextStyle(fontWeight: FontWeight.bold)),
+                backgroundColor: const Color(0xFFE91E63)),
+            onPressed: () => Navigator.pop(ctx),
+            child:
+                const Text('Mengerti', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
     );
   }
 
-  // ===========================================================================
-  // PUBLISH PRESET ATAU REPORT CARD KE COMMUNITY DARI VIRTUAL TRY-ON
-  // ===========================================================================
+  void _showTryOnGuideSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            24, 20, 24, MediaQuery.of(ctx).padding.bottom + 24),
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Panduan Virtual Try-On ✨',
+              style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF4A2333)),
+            ),
+            SizedBox(height: 12),
+            Text(
+              '1. Arahkan wajah menghadap lurus ke kamera dengan pencahayaan merata.\n'
+              '2. Pilih tab Warna untuk mengganti shade, Gaya untuk memilih pattern & intensitas, atau Look untuk memakai preset lengkap.\n'
+              '3. Tekan tombol Kamera pink di tengah bawah untuk membuat Report Card lengkap dengan estimasi harga produk & bagikan ke Community.',
+              style: TextStyle(
+                  fontSize: 13, color: Color(0xFF7A5C61), height: 1.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-  List<JsonMap> _buildCurrentBreakdownItems() {
-    final List<JsonMap> items = [];
-    _activeMakeupStates.forEach((cat, colorHex) {
-      if (colorHex != null) {
-        final shadeName = _getCurrentShadeName(cat, colorHex);
-        final patternIdx = _activeMakeupPatterns[cat] ?? 0;
-        final patternLabel = _getPatternLabelFor(cat, patternIdx);
-        final prod = _findProductMatchFor(cat, colorHex);
-        items.add({
+  Future<void> _showPublishToCommunityDialog({
+    required String postType,
+    Uint8List? capturedImageBytes,
+  }) async {
+    final List<JsonMap> usedItems = [];
+    _activeMakeupStates.forEach((cat, color) {
+      if (color != null) {
+        final prod = _findProductMatchFor(cat, color);
+        final patIdx = _activeMakeupPatterns[cat] ?? 0;
+        usedItems.add({
           'category': cat,
-          'color': colorHex,
-          'shade_name': shadeName,
-          'pattern_label': patternLabel,
-          'brand': prod['brand'] ?? '',
-          'product_name': prod['product_name'] ?? '',
-          'price': prod['price'] ?? 0,
+          'color': color,
+          'shade_name': _getCurrentShadeName(cat, color),
+          'pattern_index': patIdx,
+          'pattern_label': _getPatternLabelFor(cat, patIdx),
+          'product': prod,
         });
       }
     });
-    return items;
-  }
 
-  void _showPublishToCommunityDialog({
-    required String postType, // 'report_card' atau 'preset'
-    Uint8List? capturedImageBytes,
-  }) {
-    final bool hasAnyLayer = _activeMakeupStates.values.any((e) => e != null);
-    if (!hasAnyLayer) {
+    if (usedItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Terapkan minimal 1 warna makeup terlebih dahulu sebelum membagikan.')),
+        const SnackBar(
+            content: Text('Terapkan minimal 1 layer makeup sebelum membagikan.')),
       );
       return;
     }
 
-    final bool isReport = postType == 'report_card';
-    final presetNameCtrl = TextEditingController(
-      text: widget.initialPresetName ?? '',
+    final titleCtrl = TextEditingController(
+      text: postType == 'report_card' ? 'My Glam Report' : 'Custom Look Preset',
     );
-    final descCtrl = TextEditingController();
-    final authorCtrl = TextEditingController();
-    String selectedTargetTone = _isFreeExperiment ? 'all' : widget.undertone.toLowerCase();
+    final descCtrl = TextEditingController(
+      text: postType == 'report_card'
+          ? 'Hasil Virtual Try-On Report Card lengkap dengan rekomendasi produk.'
+          : 'Kombinasi shade & pattern favoritku di ToneMatch.',
+    );
+    bool isSubmitting = false;
 
-    showDialog(
+    await showDialog(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: Colors.white,
-              insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: isReport ? const Color(0xFF4A2333) : const Color(0xFFFCE4EC),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      isReport ? Icons.receipt_long_rounded : Icons.palette_rounded,
-                      color: isReport ? Colors.amberAccent : const Color(0xFFE91E63),
-                      size: 21,
-                    ),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: Text(
+            postType == 'report_card'
+                ? 'Bagikan Report Card ke Community'
+                : 'Bagikan Preset Look ke Community',
+            style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: Color(0xFF4A2333)),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Judul Postingan',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      isReport ? 'Bagikan Report Card ke Feed' : 'Bagikan Preset ke Community',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
-                    ),
-                  ),
-                ],
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isReport
-                          ? 'Kartu hasil Try-On, daftar produk yang dipakai, serta preset look akan tampil di feed Community agar bisa dicoba pengguna lain.'
-                          : 'Racikan warna & pattern makeup kamu akan dibagikan sebagai preset ke Community.',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF7A5C61), height: 1.35),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: presetNameCtrl,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: InputDecoration(
-                        labelText: isReport ? 'Judul Look / Nama Preset *' : 'Nama Preset Look *',
-                        hintText: 'Contoh: Warm Sunset Glam',
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: authorCtrl,
-                      textCapitalization: TextCapitalization.words,
-                      decoration: InputDecoration(
-                        labelText: 'Nama Kreator (Opsional)',
-                        hintText: 'Kosongkan untuk pakai nama profil',
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: descCtrl,
-                      maxLines: 2,
-                      decoration: InputDecoration(
-                        labelText: 'Caption / Catatan Look',
-                        hintText: 'Ceritakan hasil makeup atau tips pemakaiannya...',
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Target Klasifikasi Undertone:',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        {'id': 'all', 'label': 'Semua / Free'},
-                        {'id': 'warm', 'label': 'Warm'},
-                        {'id': 'cool', 'label': 'Cool'},
-                        {'id': 'neutral', 'label': 'Neutral'},
-                      ].map((t) {
-                        final isSel = selectedTargetTone == t['id'];
-                        return ChoiceChip(
-                          label: Text(t['label']!),
-                          selected: isSel,
-                          selectedColor: const Color(0xFFE91E63),
-                          labelStyle: TextStyle(
-                            color: isSel ? Colors.white : const Color(0xFF4A2333),
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          onSelected: (_) => setDialogState(() => selectedTargetTone = t['id']!),
-                        );
-                      }).toList(),
-                    ),
-                  ],
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Batal', style: TextStyle(color: Color(0xFF7A5C61))),
-                ),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFE91E63),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: 'Deskripsi Singkat',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
-                  onPressed: () async {
-                    await CommunityPresetService.publishPost(
-                      postType: postType,
-                      presetName: presetNameCtrl.text,
-                      description: descCtrl.text,
-                      targetUndertone: selectedTargetTone,
-                      activeLayers: _activeMakeupStates,
-                      activePatterns: _activeMakeupPatterns,
-                      opacity: _makeupOpacity,
-                      breakdownItems: isReport ? _buildCurrentBreakdownItems() : const [],
-                      snapshotBytes: capturedImageBytes,
-                      customAuthorName: authorCtrl.text,
-                    );
-                    await _loadCommunityPresetsForMode();
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          backgroundColor: const Color(0xFF4A2333),
-                          content: Text(
-                            isReport
-                                ? 'Report Card & preset berhasil dibagikan ke feed Community! ✨'
-                                : 'Preset berhasil dibagikan ke Community! ✨',
-                          ),
-                          action: SnackBarAction(
-                            label: 'Buka Feed',
-                            textColor: Colors.amberAccent,
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const CommunityScreen()),
-                              );
-                            },
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.publish_rounded, size: 17),
-                  label: const Text('Publikasikan', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ],
-            );
-          },
-        );
-      },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+              child: const Text('Batal', style: TextStyle(color: Colors.grey)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE91E63),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      setDialogState(() => isSubmitting = true);
+                      final String effectiveTone = _isFreeExperiment
+                          ? 'ALL / FREE EXPERIMENT'
+                          : widget.undertone.toUpperCase();
+
+                      final String? imgBase64 = (postType == 'report_card' &&
+                              capturedImageBytes != null)
+                          ? base64Encode(capturedImageBytes)
+                          : null;
+
+                      try {
+                        final res = await http
+                            .post(
+                              Uri.parse('$baseUrl/api/v1/community/posts'),
+                              headers: {
+                                'Content-Type': 'application/json',
+                                'X-User-Uid': _currentUid,
+                              },
+                              body: jsonEncode({
+                                'user_uid': _currentUid,
+                                'author_name': _currentUserName,
+                                'post_type': postType,
+                                'undertone': effectiveTone,
+                                'title': titleCtrl.text.trim().isEmpty
+                                    ? 'Custom Look'
+                                    : titleCtrl.text.trim(),
+                                'description': descCtrl.text.trim(),
+                                'items': usedItems,
+                                'opacity': _makeupOpacity,
+                                'image_base64': imgBase64,
+                                'likes_count': 0,
+                                'is_liked': false,
+                                'liked_by': [],
+                              }),
+                            )
+                            .timeout(const Duration(seconds: 10));
+
+                        if (res.statusCode == 200 || res.statusCode == 201) {
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Berhasil dipublikasikan ke Makeup Community!'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const CommunityScreen()),
+                            );
+                          }
+                        } else {
+                          throw Exception(
+                              'Server error (${res.statusCode})');
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDialogState(() => isSubmitting = false);
+                        }
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Gagal mempublikasikan: $e'),
+                              backgroundColor: Colors.redAccent,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              icon: isSubmitting
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.send_rounded, size: 16),
+              label: Text(isSubmitting ? 'Mengirim...' : 'Posting'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  // ===========================================================================
-  // CAPTURE HASIL TRY-ON & REPORT CARD
-  // ===========================================================================
-
-  Future<void> _captureTryOnAndShowReportCard() async {
-    if (_controller == null || _isCapturing) return;
-
-    setState(() {
-      _isCapturing = true;
-      _showFlashEffect = true;
-    });
-
-    Future.delayed(const Duration(milliseconds: 160), () {
+  void _captureTryOnAndShowReportCard() {
+    setState(() => _showFlashEffect = true);
+    Future.delayed(const Duration(milliseconds: 140), () {
       if (mounted) setState(() => _showFlashEffect = false);
     });
 
-    try {
-      await _controller!.runJavaScript("if(window.captureTryOnSnapshot) window.captureTryOnSnapshot();");
-    } catch (e) {
-      debugPrint('Error trigger capture snapshot: $e');
-      if (mounted) {
-        setState(() => _isCapturing = false);
-        _openReportCardModal(null);
-      }
+    if (_controller != null) {
+      _controller!.runJavaScript(
+          "if(window.captureTryOnSnapshot) window.captureTryOnSnapshot();");
+    } else {
+      _openReportCardModal(null);
     }
   }
 
   void _openReportCardModal(Uint8List? capturedImageBytes) {
-    if (mounted) {
-      setState(() => _isCapturing = false);
-    }
-
     final List<JsonMap> usedItems = [];
     double totalEstimatedPrice = 0;
 
-    _activeMakeupStates.forEach((cat, colorHex) {
-      if (colorHex != null) {
-        final shadeName = _getCurrentShadeName(cat, colorHex);
-        final patternIdx = _activeMakeupPatterns[cat] ?? 0;
-        final patternLabel = _getPatternLabelFor(cat, patternIdx);
-        final prod = _findProductMatchFor(cat, colorHex);
-        final double priceVal = double.tryParse((prod['price'] ?? 0).toString()) ?? 0.0;
-        totalEstimatedPrice += priceVal;
-
+    _activeMakeupStates.forEach((cat, color) {
+      if (color != null) {
+        final prod = _findProductMatchFor(cat, color);
+        final patIdx = _activeMakeupPatterns[cat] ?? 0;
+        final price = num.tryParse((prod['price'] ?? 0).toString()) ?? 0;
+        totalEstimatedPrice += price.toDouble();
         usedItems.add({
           'category': cat,
-          'color': colorHex,
-          'shade_name': shadeName,
-          'pattern_label': patternLabel,
+          'color': color,
+          'shade_name': _getCurrentShadeName(cat, color),
+          'pattern_index': patIdx,
+          'pattern_label': _getPatternLabelFor(cat, patIdx),
           'product': prod,
         });
       }
     });
 
     final String displayTone = _isFreeExperiment
-        ? (_experimentMode == 'warm' || _experimentMode == 'cool' || _experimentMode == 'neutral'
-            ? '${_experimentMode.toUpperCase()} TONE'
-            : 'FREE EXPERIMENT')
-        : '${widget.undertone.toUpperCase()} UNDERTONE';
-
-    final String formattedDate = DateFormat('dd MMM yyyy • HH:mm').format(DateTime.now());
+        ? 'ALL / FREE EXPERIMENT'
+        : '${widget.undertone.toUpperCase()} TONE';
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (modalContext) {
-        bool isSharing = false;
         bool isDownloadingPdf = false;
+        bool isSharing = false;
         String? modalBannerMessage;
-        String? savedPdfPath;
         bool isBannerError = false;
+        String? savedPdfPath;
 
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            void showInsideModalBanner(String msg, {String? filePath, bool isError = false}) {
-              if (!modalContext.mounted) return;
+            void showInsideModalBanner(String msg,
+                {bool isError = false, String? filePath}) {
               setModalState(() {
                 modalBannerMessage = msg;
-                savedPdfPath = filePath;
                 isBannerError = isError;
+                savedPdfPath = filePath;
               });
-              Future.delayed(const Duration(seconds: 5), () {
-                if (modalContext.mounted && modalBannerMessage == msg) {
-                  setModalState(() {
-                    modalBannerMessage = null;
-                  });
+              Future.delayed(const Duration(seconds: 4), () {
+                if (modalContext.mounted) {
+                  setModalState(() => modalBannerMessage = null);
                 }
               });
             }
 
             return Container(
-              height: MediaQuery.of(context).size.height * 0.90,
+              height: MediaQuery.of(context).size.height * 0.88,
               decoration: const BoxDecoration(
-                color: Color(0xFFFDF8FA),
+                color: Color(0xFFFFF5F8),
                 borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               ),
               child: Stack(
@@ -908,7 +938,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                         ),
                       ),
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+                        padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -916,12 +946,13 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                               'Try-On Report Card',
                               style: TextStyle(
                                 fontSize: 17,
-                                fontWeight: FontWeight.w800,
+                                fontWeight: FontWeight.w900,
                                 color: Color(0xFF4A2333),
                               ),
                             ),
                             IconButton(
-                              icon: const Icon(Icons.close_rounded, color: Color(0xFF4A2333)),
+                              icon: const Icon(Icons.close_rounded,
+                                  color: Color(0xFF4A2333)),
                               onPressed: () => Navigator.pop(modalContext),
                             ),
                           ],
@@ -929,175 +960,151 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                       ),
                       Expanded(
                         child: SingleChildScrollView(
-                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 16),
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 18),
                           child: RepaintBoundary(
                             key: _reportCardKey,
                             child: Container(
                               decoration: BoxDecoration(
                                 color: Colors.white,
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(color: const Color(0xFFF8BBD0), width: 1.5),
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                    color: const Color(0xFFF8BBD0), width: 1.5),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFFE91E63).withOpacity(0.10),
-                                    blurRadius: 18,
+                                    color: const Color(0xFFE91E63)
+                                        .withOpacity(0.08),
+                                    blurRadius: 16,
                                     offset: const Offset(0, 6),
                                   ),
                                 ],
                               ),
+                              clipBehavior: Clip.antiAlias,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [Color(0xFF4A2333), Color(0xFF881B45)],
-                                        begin: Alignment.centerLeft,
-                                        end: Alignment.centerRight,
-                                      ),
-                                      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 10),
+                                    color: const Color(0xFF6D213C),
                                     child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Row(
-                                          children: const [
-                                            Icon(Icons.auto_awesome, color: Colors.amberAccent, size: 16),
-                                            SizedBox(width: 6),
-                                            Text(
-                                              'TONEMATCH LOOK REPORT',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                                letterSpacing: 0.9,
-                                              ),
+                                        const Icon(Icons.auto_awesome,
+                                            color: Colors.amberAccent,
+                                            size: 16),
+                                        const SizedBox(width: 8),
+                                        const Expanded(
+                                          child: Text(
+                                            'TONEMATCH LOOK REPORT',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w900,
+                                              letterSpacing: 0.6,
                                             ),
-                                          ],
+                                          ),
                                         ),
                                         Text(
-                                          formattedDate,
-                                          style: const TextStyle(color: Colors.white70, fontSize: 10),
+                                          '${usedItems.length} Layer • ${(_makeupOpacity * 100).toInt()}%',
+                                          style: const TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  Stack(
-                                    children: [
-                                      Container(
-                                        width: double.infinity,
-                                        height: 300,
-                                        color: const Color(0xFF1A1417),
-                                        child: capturedImageBytes != null && capturedImageBytes.isNotEmpty
-                                            ? Image.memory(
-                                                capturedImageBytes,
-                                                fit: BoxFit.cover,
-                                              )
-                                            : Center(
-                                                child: Column(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: const [
-                                                    Icon(Icons.face_retouching_natural, size: 48, color: Colors.pinkAccent),
-                                                    SizedBox(height: 8),
-                                                    Text(
-                                                      'Virtual Try-On Look',
-                                                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
+                                  if (capturedImageBytes != null)
+                                    Container(
+                                      width: double.infinity,
+                                      color: const Color(0xFF1A1417),
+                                      child: AspectRatio(
+                                        aspectRatio: 3 / 3.6,
+                                        child: Image.memory(
+                                          capturedImageBytes,
+                                          fit: BoxFit.contain,
+                                          alignment: Alignment.center,
+                                        ),
                                       ),
-                                      Positioned(
-                                        bottom: 12,
-                                        left: 12,
-                                        right: 12,
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(14),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
                                           children: [
-                                            Flexible(
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withOpacity(0.72),
-                                                  borderRadius: BorderRadius.circular(20),
-                                                  border: Border.all(color: Colors.pinkAccent.withOpacity(0.6)),
-                                                ),
-                                                child: Text(
-                                                  displayTone,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.bold,
-                                                    letterSpacing: 0.6,
-                                                  ),
-                                                ),
+                                            const Text(
+                                              'MAKEUP BREAKDOWN',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 0.8,
+                                                color: Color(0xFF7A5C61),
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
                                             Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3),
                                               decoration: BoxDecoration(
-                                                color: const Color(0xFFE91E63).withOpacity(0.9),
-                                                borderRadius: BorderRadius.circular(20),
+                                                color: const Color(0xFFFCE4EC),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
                                               ),
                                               child: Text(
-                                                '${usedItems.length} Layer • ${(_makeupOpacity * 100).toInt()}% Opacity',
+                                                displayTone,
                                                 style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: Color(0xFFE91E63),
                                                 ),
                                               ),
                                             ),
                                           ],
                                         ),
-                                      ),
-                                    ],
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'MAKEUP BREAKDOWN',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
-                                            color: Color(0xFF7A5C61),
-                                            letterSpacing: 0.8,
-                                          ),
-                                        ),
                                         const SizedBox(height: 10),
                                         if (usedItems.isEmpty)
-                                          Container(
-                                            width: double.infinity,
-                                            padding: const EdgeInsets.all(14),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFFFF5F8),
-                                              borderRadius: BorderRadius.circular(12),
-                                            ),
-                                            child: const Text(
-                                              'Bare Face Look (Belum ada layer makeup yang diterapkan).',
-                                              style: TextStyle(fontSize: 12, color: Color(0xFF4A2333)),
+                                          const Padding(
+                                            padding: EdgeInsets.symmetric(
+                                                vertical: 16),
+                                            child: Center(
+                                              child: Text(
+                                                'Natural Bare Face (Belum ada layer makeup aktif)',
+                                                style: TextStyle(
+                                                    color: Colors.grey,
+                                                    fontSize: 12),
+                                              ),
                                             ),
                                           )
                                         else
                                           ...usedItems.map((item) {
-                                            final prod = item['product'] as JsonMap;
+                                            final prod =
+                                                item['product'] as JsonMap;
                                             final Color swatchColor = Color(
-                                              int.parse(item['color'].toString().replaceFirst('#', '0xFF')),
-                                            );
+                                                int.parse(item['color']
+                                                    .toString()
+                                                    .replaceFirst(
+                                                        '#', '0xFF')));
+
                                             return Container(
-                                              margin: const EdgeInsets.only(bottom: 8),
-                                              padding: const EdgeInsets.all(10),
+                                              margin: const EdgeInsets.only(
+                                                  bottom: 8),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 8),
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFFFFF8FA),
-                                                borderRadius: BorderRadius.circular(12),
-                                                border: Border.all(color: const Color(0xFFFCE4EC)),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border: Border.all(
+                                                    color: const Color(
+                                                        0xFFFCE4EC)),
                                               ),
                                               child: Row(
                                                 children: [
@@ -1107,58 +1114,81 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                                     decoration: BoxDecoration(
                                                       color: swatchColor,
                                                       shape: BoxShape.circle,
-                                                      border: Border.all(color: Colors.black12, width: 1.5),
+                                                      border: Border.all(
+                                                          color: Colors.black12,
+                                                          width: 1.5),
                                                     ),
                                                   ),
                                                   const SizedBox(width: 10),
                                                   Expanded(
                                                     child: Column(
-                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
                                                       children: [
                                                         Row(
                                                           children: [
                                                             Text(
-                                                              item['category'].toString().toUpperCase(),
-                                                              style: const TextStyle(
+                                                              item['category']
+                                                                  .toString()
+                                                                  .toUpperCase(),
+                                                              style:
+                                                                  const TextStyle(
                                                                 fontSize: 9.5,
-                                                                fontWeight: FontWeight.w800,
-                                                                color: Color(0xFFE91E63),
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                                color: Color(
+                                                                    0xFFE91E63),
                                                               ),
                                                             ),
                                                             Expanded(
                                                               child: Text(
                                                                 ' • ${item['shade_name']} (${item['pattern_label']})',
                                                                 maxLines: 1,
-                                                                overflow: TextOverflow.ellipsis,
-                                                                style: const TextStyle(
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style:
+                                                                    const TextStyle(
                                                                   fontSize: 9.5,
-                                                                  fontWeight: FontWeight.w600,
-                                                                  color: Color(0xFF7A5C61),
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                  color: Color(
+                                                                      0xFF7A5C61),
                                                                 ),
                                                               ),
                                                             ),
                                                           ],
                                                         ),
-                                                        const SizedBox(height: 2),
+                                                        const SizedBox(
+                                                            height: 2),
                                                         Text(
                                                           '${prod['brand']} — ${prod['product_name']}',
-                                                          style: const TextStyle(
+                                                          style:
+                                                              const TextStyle(
                                                             fontSize: 11.5,
-                                                            fontWeight: FontWeight.bold,
-                                                            color: Color(0xFF4A2333),
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: Color(
+                                                                0xFF4A2333),
                                                           ),
                                                           maxLines: 1,
-                                                          overflow: TextOverflow.ellipsis,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
                                                         ),
                                                       ],
                                                     ),
                                                   ),
                                                   const SizedBox(width: 8),
                                                   Text(
-                                                    _formatRupiah(prod['price']),
+                                                    _formatRupiah(
+                                                        prod['price']),
                                                     style: const TextStyle(
                                                       fontSize: 11,
-                                                      fontWeight: FontWeight.w800,
+                                                      fontWeight:
+                                                          FontWeight.w800,
                                                       color: Color(0xFF4A2333),
                                                     ),
                                                   ),
@@ -1167,9 +1197,12 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                             );
                                           }),
                                         if (usedItems.isNotEmpty) ...[
-                                          const Divider(height: 20, color: Color(0xFFF8BBD0)),
+                                          const Divider(
+                                              height: 20,
+                                              color: Color(0xFFF8BBD0)),
                                           Row(
-                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
                                             children: [
                                               const Text(
                                                 'Estimasi Total Produk',
@@ -1180,7 +1213,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                                 ),
                                               ),
                                               Text(
-                                                _formatRupiah(totalEstimatedPrice),
+                                                _formatRupiah(
+                                                    totalEstimatedPrice),
                                                 style: const TextStyle(
                                                   fontSize: 15,
                                                   fontWeight: FontWeight.w900,
@@ -1199,10 +1233,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                           ),
                         ),
                       ),
-
-                      // Tombol Aksi di Bawah Modal Report Card:
-                      // 1. Bagikan Report Card ke Feed Community (beserta preset)
-                      // 2. Download PDF & Share Eksternal
                       Container(
                         padding: EdgeInsets.fromLTRB(
                           18,
@@ -1230,22 +1260,32 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                     flex: 3,
                                     child: ElevatedButton.icon(
                                       style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFF4A2333),
+                                        backgroundColor:
+                                            const Color(0xFF4A2333),
                                         foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(vertical: 11),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 11),
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(14)),
                                       ),
                                       onPressed: () {
                                         Navigator.pop(modalContext);
                                         _showPublishToCommunityDialog(
                                           postType: 'report_card',
-                                          capturedImageBytes: capturedImageBytes,
+                                          capturedImageBytes:
+                                              capturedImageBytes,
                                         );
                                       },
-                                      icon: const Icon(Icons.receipt_long_rounded, size: 17, color: Colors.amberAccent),
+                                      icon: const Icon(
+                                          Icons.receipt_long_rounded,
+                                          size: 17,
+                                          color: Colors.amberAccent),
                                       label: const Text(
                                         'Share Report Card',
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11.5),
                                       ),
                                     ),
                                   ),
@@ -1254,22 +1294,32 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                     flex: 2,
                                     child: OutlinedButton.icon(
                                       style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFFE91E63),
-                                        side: const BorderSide(color: Color(0xFFE91E63), width: 1.3),
-                                        padding: const EdgeInsets.symmetric(vertical: 11),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                        foregroundColor:
+                                            const Color(0xFFE91E63),
+                                        side: const BorderSide(
+                                            color: Color(0xFFE91E63),
+                                            width: 1.3),
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 11),
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(14)),
                                       ),
                                       onPressed: () {
                                         Navigator.pop(modalContext);
                                         _showPublishToCommunityDialog(
                                           postType: 'preset',
-                                          capturedImageBytes: capturedImageBytes,
+                                          capturedImageBytes:
+                                              capturedImageBytes,
                                         );
                                       },
-                                      icon: const Icon(Icons.palette_outlined, size: 16),
+                                      icon: const Icon(Icons.palette_outlined,
+                                          size: 16),
                                       label: const Text(
                                         'Preset Saja',
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 11.5),
                                       ),
                                     ),
                                   ),
@@ -1283,19 +1333,27 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                   child: OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: const Color(0xFF4A2333),
-                                      side: const BorderSide(color: Color(0xFF4A2333), width: 1.4),
-                                      padding: const EdgeInsets.symmetric(vertical: 11),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      side: const BorderSide(
+                                          color: Color(0xFF4A2333), width: 1.4),
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 11),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14)),
                                     ),
                                     onPressed: isDownloadingPdf
                                         ? null
                                         : () async {
-                                            setModalState(() => isDownloadingPdf = true);
-                                            final String? resultPath = await _downloadReportCardAsPdf();
+                                            setModalState(
+                                                () => isDownloadingPdf = true);
+                                            final String? resultPath =
+                                                await _downloadReportCardAsPdf();
                                             if (modalContext.mounted) {
-                                              setModalState(() => isDownloadingPdf = false);
+                                              setModalState(() =>
+                                                  isDownloadingPdf = false);
                                               if (resultPath != null) {
-                                                final fileName = resultPath.split('/').last;
+                                                final fileName =
+                                                    resultPath.split('/').last;
                                                 showInsideModalBanner(
                                                   'PDF berhasil disimpan: $fileName',
                                                   filePath: resultPath,
@@ -1312,12 +1370,20 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                         ? const SizedBox(
                                             width: 15,
                                             height: 15,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF4A2333)),
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Color(0xFF4A2333)),
                                           )
-                                        : const Icon(Icons.picture_as_pdf_rounded, size: 17),
+                                        : const Icon(
+                                            Icons.picture_as_pdf_rounded,
+                                            size: 17),
                                     label: Text(
-                                      isDownloadingPdf ? 'Menyimpan...' : 'Download PDF',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                      isDownloadingPdf
+                                          ? 'Menyimpan...'
+                                          : 'Download PDF',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12),
                                     ),
                                   ),
                                 ),
@@ -1327,33 +1393,46 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: const Color(0xFFE91E63),
                                       foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 11),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 11),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14)),
                                     ),
                                     onPressed: isSharing
                                         ? null
                                         : () async {
-                                            setModalState(() => isSharing = true);
+                                            setModalState(
+                                                () => isSharing = true);
                                             await _shareReportCardImage(
                                               displayTone,
                                               usedItems,
                                               totalEstimatedPrice,
-                                              onStatusBanner: (msg) => showInsideModalBanner(msg),
+                                              onStatusBanner: (msg) =>
+                                                  showInsideModalBanner(msg),
                                             );
                                             if (modalContext.mounted) {
-                                              setModalState(() => isSharing = false);
+                                              setModalState(
+                                                  () => isSharing = false);
                                             }
                                           },
                                     icon: isSharing
                                         ? const SizedBox(
                                             width: 15,
                                             height: 15,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white),
                                           )
-                                        : const Icon(Icons.share_rounded, size: 17),
+                                        : const Icon(Icons.share_rounded,
+                                            size: 17),
                                     label: Text(
-                                      isSharing ? 'Menyiapkan...' : 'Share Eksternal',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                      isSharing
+                                          ? 'Menyiapkan...'
+                                          : 'Share Eksternal',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12),
                                     ),
                                   ),
                                 ),
@@ -1364,8 +1443,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                       ),
                     ],
                   ),
-
-                  // NOTIFIKASI BANNER DI DALAM HALAMAN REPORT CARD
                   AnimatedPositioned(
                     duration: const Duration(milliseconds: 260),
                     curve: Curves.easeOutCubic,
@@ -1378,14 +1455,21 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                       child: Material(
                         elevation: 8,
                         borderRadius: BorderRadius.circular(14),
-                        color: isBannerError ? Colors.red.shade800 : const Color(0xFF4A2333),
+                        color: isBannerError
+                            ? Colors.red.shade800
+                            : const Color(0xFF4A2333),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 11),
                           child: Row(
                             children: [
                               Icon(
-                                isBannerError ? Icons.error_outline_rounded : Icons.check_circle_rounded,
-                                color: isBannerError ? Colors.white : Colors.greenAccent,
+                                isBannerError
+                                    ? Icons.error_outline_rounded
+                                    : Icons.check_circle_rounded,
+                                color: isBannerError
+                                    ? Colors.white
+                                    : Colors.greenAccent,
                                 size: 20,
                               ),
                               const SizedBox(width: 10),
@@ -1404,9 +1488,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                               if (savedPdfPath != null)
                                 TextButton(
                                   style: TextButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
                                     minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                   ),
                                   onPressed: () async {
                                     try {
@@ -1427,8 +1513,10 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                 ),
                               const SizedBox(width: 4),
                               GestureDetector(
-                                onTap: () => setModalState(() => modalBannerMessage = null),
-                                child: const Icon(Icons.close_rounded, color: Colors.white70, size: 17),
+                                onTap: () => setModalState(
+                                    () => modalBannerMessage = null),
+                                child: const Icon(Icons.close_rounded,
+                                    color: Colors.white70, size: 17),
                               ),
                             ],
                           ),
@@ -1447,7 +1535,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
   Future<String?> _downloadReportCardAsPdf() async {
     try {
-      final boundary = _reportCardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final boundary = _reportCardKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
       if (boundary == null) return null;
 
       final ui.Image image = await boundary.toImage(pixelRatio: 2.5);
@@ -1461,9 +1550,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         Paint()..color = Colors.white,
       );
       canvas.drawImage(image, Offset.zero, Paint());
-      final ui.Image flattenedImage = await recorder.endRecording().toImage(imgWidth, imgHeight);
+      final ui.Image flattenedImage =
+          await recorder.endRecording().toImage(imgWidth, imgHeight);
 
-      final ByteData? rgbaData = await flattenedImage.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final ByteData? rgbaData =
+          await flattenedImage.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (rgbaData == null) return null;
 
       final Uint8List rgbaBytes = rgbaData.buffer.asUint8List();
@@ -1484,7 +1575,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         pixelHeight: imgHeight,
       );
 
-      final String timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final String timestamp =
+          DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
       final String fileName = 'ToneMatch_ReportCard_$timestamp.pdf';
 
       File? savedFile;
@@ -1499,7 +1591,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         }
       }
 
-      savedFile ??= await File('${Directory.systemTemp.path}/$fileName').writeAsBytes(pdfBytes, flush: true);
+      savedFile ??= await File('${Directory.systemTemp.path}/$fileName')
+          .writeAsBytes(pdfBytes, flush: true);
       return savedFile.path;
     } catch (e) {
       debugPrint('Gagal membuat PDF Report Card: $e');
@@ -1550,7 +1643,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
     final String contentCmd =
         'q ${pageWidth.toStringAsFixed(2)} 0 0 ${pageHeight.toStringAsFixed(2)} 0 0 cm /Im1 Do Q\n';
-    final Uint8List contentBytes = Uint8List.fromList(latin1.encode(contentCmd));
+    final Uint8List contentBytes =
+        Uint8List.fromList(latin1.encode(contentCmd));
     offsets.add(buffer.length);
     writeStr('5 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n');
     buffer.addAll(contentBytes);
@@ -1571,7 +1665,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     return Uint8List.fromList(buffer);
   }
 
-  String _buildShareSummaryText(String displayTone, List<JsonMap> usedItems, double totalEstimatedPrice) {
+  String _buildShareSummaryText(
+      String displayTone, List<JsonMap> usedItems, double totalEstimatedPrice) {
     final buffer = StringBuffer();
     buffer.writeln('✨ ToneMatch Virtual Try-On Report Card ✨');
     buffer.writeln('Skin Tone: $displayTone');
@@ -1585,7 +1680,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           '• ${item['category'].toString().toUpperCase()}: ${item['shade_name']} (${item['pattern_label']}) — ${prod['brand']} ${prod['product_name']} (${_formatRupiah(prod['price'])})',
         );
       }
-      buffer.writeln('\nEstimasi Total: ${_formatRupiah(totalEstimatedPrice)}');
+      buffer.writeln(
+          '\nEstimasi Total: ${_formatRupiah(totalEstimatedPrice)}');
     }
     buffer.write('\nDicoba langsung via ToneMatch AR Virtual Try-On 💄');
     return buffer.toString();
@@ -1597,15 +1693,19 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     double totalEstimatedPrice, {
     void Function(String msg)? onStatusBanner,
   }) async {
-    final String summaryText = _buildShareSummaryText(displayTone, usedItems, totalEstimatedPrice);
+    final String summaryText =
+        _buildShareSummaryText(displayTone, usedItems, totalEstimatedPrice);
     try {
-      final boundary = _reportCardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final boundary = _reportCardKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
       if (boundary != null) {
         final ui.Image image = await boundary.toImage(pixelRatio: 2.5);
-        final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        final ByteData? byteData =
+            await image.toByteData(format: ui.ImageByteFormat.png);
         if (byteData != null) {
           final Uint8List pngBytes = byteData.buffer.asUint8List();
-          final String fileName = 'tonematch_report_${DateTime.now().millisecondsSinceEpoch}.png';
+          final String fileName =
+              'tonematch_report_${DateTime.now().millisecondsSinceEpoch}.png';
           final File tempFile = File('${Directory.systemTemp.path}/$fileName');
           await tempFile.writeAsBytes(pngBytes);
 
@@ -1618,7 +1718,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
             });
             return;
           } catch (_) {
-            await _fallbackShareWithSavedFile(tempFile.path, summaryText, onStatusBanner: onStatusBanner);
+            await _fallbackShareWithSavedFile(tempFile.path, summaryText,
+                onStatusBanner: onStatusBanner);
             return;
           }
         }
@@ -1627,7 +1728,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       debugPrint('Gagal merender Report Card PNG: $e');
     }
 
-    await _fallbackShareWithSavedFile(null, summaryText, onStatusBanner: onStatusBanner);
+    await _fallbackShareWithSavedFile(null, summaryText,
+        onStatusBanner: onStatusBanner);
   }
 
   Future<void> _fallbackShareWithSavedFile(
@@ -1644,7 +1746,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       );
     }
 
-    final waUri = Uri.parse('https://wa.me/?text=${Uri.encodeComponent(summaryText)}');
+    final waUri =
+        Uri.parse('https://wa.me/?text=${Uri.encodeComponent(summaryText)}');
     try {
       await launchUrl(waUri, mode: LaunchMode.externalApplication);
     } catch (_) {}
@@ -1665,7 +1768,12 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       }
     });
 
-    if (activeItems.isEmpty) return;
+    if (activeItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Belum ada layer makeup yang diterapkan.')),
+      );
+      return;
+    }
 
     showModalBottomSheet(
       context: context,
@@ -1692,7 +1800,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                     child: Container(
                       width: 36,
                       height: 4,
-                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
+                      decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(2)),
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -1701,17 +1811,24 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                     children: [
                       const Text(
                         'Makeup yang Digunakan',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+                        style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF4A2333)),
                       ),
                       TextButton.icon(
                         onPressed: () {
                           Navigator.pop(modalContext);
                           _captureTryOnAndShowReportCard();
                         },
-                        icon: const Icon(Icons.receipt_long_rounded, size: 16, color: Color(0xFFE91E63)),
+                        icon: const Icon(Icons.receipt_long_rounded,
+                            size: 16, color: Color(0xFFE91E63)),
                         label: const Text(
                           'Report Card',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFE91E63)),
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFE91E63)),
                         ),
                       ),
                     ],
@@ -1725,7 +1842,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                         final prod = item['product'];
                         final String catKey = item['category'].toString();
                         final String catName = catKey.toUpperCase();
-                        final Color shadeColor = Color(int.parse(item['color'].replaceFirst('#', '0xFF')));
+                        final Color shadeColor = Color(
+                            int.parse(item['color'].replaceFirst('#', '0xFF')));
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 10),
@@ -1753,34 +1871,49 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                   children: [
                                     Text(
                                       '$catName • ${item['shade_name']}',
-                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFE91E63)),
+                                      style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFFE91E63)),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     Text(
                                       prod['product_name'].toString(),
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF4A2333)),
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                          color: Color(0xFF4A2333)),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     Text(
                                       '${prod['brand']} • ${_formatRupiah(prod['price'])}',
-                                      style: const TextStyle(fontSize: 11, color: Colors.black54),
+                                      style: const TextStyle(
+                                          fontSize: 11, color: Colors.black54),
                                     ),
                                   ],
                                 ),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.close_rounded, color: Colors.redAccent, size: 20),
+                                icon: const Icon(Icons.close_rounded,
+                                    color: Colors.redAccent, size: 20),
                                 onPressed: () {
-                                  setModalState(() => activeItems.removeAt(idx));
+                                  setModalState(
+                                      () => activeItems.removeAt(idx));
                                   _clearSpecificCategory(catKey);
-                                  if (activeItems.isEmpty) Navigator.pop(modalContext);
+                                  if (activeItems.isEmpty) {
+                                    Navigator.pop(modalContext);
+                                  }
                                 },
                               ),
                               IconButton(
-                                icon: const Icon(Icons.shopping_bag_outlined, color: Color(0xFFE91E63), size: 20),
-                                onPressed: () => _launchMarketplace('shopee', prod['product_name'].toString(), prod['brand'].toString()),
+                                icon: const Icon(Icons.shopping_bag_outlined,
+                                    color: Color(0xFFE91E63), size: 20),
+                                onPressed: () => _launchMarketplace(
+                                    'shopee',
+                                    prod['product_name'].toString(),
+                                    prod['brand'].toString()),
                               ),
                             ],
                           ),
@@ -1799,21 +1932,26 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
   void _showMatchedProductDetail() {
     final JsonMap prod = _matchedProduct ??
-        _getFallbackProductForCategory(
-            _selectedCategory, _getCurrentShadeName(_selectedCategory, _selectedColor));
+        _getFallbackProductForCategory(_selectedCategory,
+            _getCurrentShadeName(_selectedCategory, _selectedColor));
     final imageUrl = prod['image_url'];
-    final String shadeName = _getCurrentShadeName(_selectedCategory, _selectedColor);
-    final String productName = (prod['product_name'] ?? 'Makeup Item').toString();
+    final String shadeName =
+        _getCurrentShadeName(_selectedCategory, _selectedColor);
+    final String productName =
+        (prod['product_name'] ?? 'Makeup Item').toString();
     final String brand = (prod['brand'] ?? 'Brand Kosmetik').toString();
     final String price = _formatRupiah(prod['price'] ?? 0);
     final String undertone = (prod['undertone'] ??
-            (_isFreeExperiment ? _experimentMode.toUpperCase() : widget.undertone))
+            (_isFreeExperiment
+                ? _experimentMode.toUpperCase()
+                : widget.undertone))
         .toString()
         .toUpperCase();
     final bool isSaved = prod['is_saved'] == true;
     final String activeHex =
         _activeMakeupStates[_selectedCategory] ?? _selectedColor ?? '#E05A47';
-    final Color shadeColorObj = Color(int.parse(activeHex.replaceFirst('#', '0xFF')));
+    final Color shadeColorObj =
+        Color(int.parse(activeHex.replaceFirst('#', '0xFF')));
 
     showModalBottomSheet(
       context: context,
@@ -1862,14 +2000,16 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                                 width: 72,
                                 height: 72,
                                 color: Colors.pink.shade50,
-                                child: const Icon(Icons.brush, size: 32, color: Color(0xFFE91E63)),
+                                child: const Icon(Icons.brush,
+                                    size: 32, color: Color(0xFFE91E63)),
                               ),
                             )
                           : Container(
                               width: 72,
                               height: 72,
                               color: Colors.pink.shade50,
-                              child: const Icon(Icons.brush, size: 32, color: Color(0xFFE91E63)),
+                              child: const Icon(Icons.brush,
+                                  size: 32, color: Color(0xFFE91E63)),
                             ),
                     ),
                     const SizedBox(width: 14),
@@ -1914,7 +2054,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: const Color(0xFFFFF0F5),
                         borderRadius: BorderRadius.circular(10),
@@ -1925,26 +2066,34 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                           Container(
                             width: 10,
                             height: 10,
-                            decoration: BoxDecoration(color: shadeColorObj, shape: BoxShape.circle),
+                            decoration: BoxDecoration(
+                                color: shadeColorObj, shape: BoxShape.circle),
                           ),
                           const SizedBox(width: 6),
                           Text(
                             'Shade: $shadeName',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+                            style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF4A2333)),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: const Color(0xFFFCE4EC),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         undertone,
-                        style: const TextStyle(color: Color(0xFFE91E63), fontWeight: FontWeight.bold, fontSize: 11),
+                        style: const TextStyle(
+                            color: Color(0xFFE91E63),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11),
                       ),
                     ),
                   ],
@@ -1958,11 +2107,14 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                           foregroundColor: const Color(0xFFEE4D2D),
                           side: const BorderSide(color: Color(0xFFEE4D2D)),
                           padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
                         ),
-                        onPressed: () => _launchMarketplace('shopee', productName, brand),
+                        onPressed: () =>
+                            _launchMarketplace('shopee', productName, brand),
                         icon: const Icon(Icons.shopping_bag_outlined, size: 17),
-                        label: const Text('Shopee', style: TextStyle(fontWeight: FontWeight.bold)),
+                        label: const Text('Shopee',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1972,11 +2124,14 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                           foregroundColor: const Color(0xFF03AC0E),
                           side: const BorderSide(color: Color(0xFF03AC0E)),
                           padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
                         ),
-                        onPressed: () => _launchMarketplace('tokopedia', productName, brand),
+                        onPressed: () =>
+                            _launchMarketplace('tokopedia', productName, brand),
                         icon: const Icon(Icons.storefront_outlined, size: 17),
-                        label: const Text('Tokopedia', style: TextStyle(fontWeight: FontWeight.bold)),
+                        label: const Text('Tokopedia',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
                     ),
                   ],
@@ -1987,13 +2142,17 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                     backgroundColor: const Color(0xFFE91E63),
                     foregroundColor: Colors.white,
                     minimumSize: const Size(double.infinity, 46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
                   ),
                   onPressed: () {
                     Navigator.pop(modalContext);
-                    _toggleSaveProduct((prod['product_id'] ?? 'fallback_id').toString(), isSaved);
+                    _toggleSaveProduct(
+                        (prod['product_id'] ?? 'fallback_id').toString(),
+                        isSaved);
                   },
-                  icon: Icon(isSaved ? Icons.favorite : Icons.favorite_border, size: 18),
+                  icon: Icon(isSaved ? Icons.favorite : Icons.favorite_border,
+                      size: 18),
                   label: Text(
                     isSaved ? 'Hapus dari Favorit' : 'Simpan ke Favorit',
                     style: const TextStyle(fontWeight: FontWeight.bold),
@@ -2014,7 +2173,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
   List<StringMap> _getPalettesForCategory(String category) {
     if (_isFreeExperiment && _experimentMode == 'custom') {
-      final customHex = _rgbToHex(_customRed.toInt(), _customGreen.toInt(), _customBlue.toInt());
+      final customHex = _rgbToHex(
+          _customRed.toInt(), _customGreen.toInt(), _customBlue.toInt());
       return [
         {'name': 'Custom Mix', 'hex': customHex},
       ];
@@ -2190,7 +2350,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
             if (_activeMakeupStates.values.any((e) => e != null)) {
               _syncLayersToSdk();
             } else {
-              _controller?.runJavaScript("if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
+              _controller?.runJavaScript(
+                  "if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
             }
           } else if (msg == 'UPLOAD_OK') {
             if (mounted) {
@@ -2202,7 +2363,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
                   backgroundColor: Color(0xFF4A2333),
-                  content: Text('Wajah tervalidasi! Silakan aplikasikan makeup pada foto Anda ✨'),
+                  content: Text(
+                      'Wajah tervalidasi! Silakan aplikasikan makeup pada foto Anda ✨'),
                 ),
               );
             }
@@ -2241,13 +2403,20 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 setState(() {
                   decoded.forEach((catKey, listVal) {
                     if (listVal is List) {
-                      final normalizedCat = catKey == 'eyeline' ? 'eyeliner' : catKey;
+                      final normalizedCat =
+                          catKey == 'eyeline' ? 'eyeliner' : catKey;
                       if (_sdkPatternsByCategory.containsKey(normalizedCat)) {
-                        _sdkPatternsByCategory[normalizedCat] = listVal.asMap().entries.map((entry) {
+                        _sdkPatternsByCategory[normalizedCat] =
+                            listVal.asMap().entries.map((entry) {
                           final idx = entry.key;
                           final item = entry.value;
                           if (item is Map) {
-                            final rawImg = (item['image'] ?? item['src'] ?? item['url'] ?? item['path'] ?? '').toString();
+                            final rawImg = (item['image'] ??
+                                    item['src'] ??
+                                    item['url'] ??
+                                    item['path'] ??
+                                    '')
+                                .toString();
                             String? fullImgUrl;
                             if (rawImg.isNotEmpty) {
                               fullImgUrl = rawImg.startsWith('http')
@@ -2257,13 +2426,18 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                             return <String, dynamic>{
                               'index': idx,
                               'id': item['id'] ?? idx,
-                              'label': (item['name'] ?? item['label'] ?? 'Pattern ${idx + 1}').toString(),
+                              'label': (item['name'] ??
+                                      item['label'] ??
+                                      'Pattern ${idx + 1}')
+                                  .toString(),
                               'image': fullImgUrl,
                             };
                           } else {
                             final strVal = item.toString();
                             String? fullImgUrl;
-                            if (strVal.contains('.png') || strVal.contains('.jpg') || strVal.contains('.webp')) {
+                            if (strVal.contains('.png') ||
+                                strVal.contains('.jpg') ||
+                                strVal.contains('.webp')) {
                               fullImgUrl = strVal.startsWith('http')
                                   ? strVal
                                   : '${_sdkBaseUrl}assets/patterns/$catKey/$strVal';
@@ -2400,19 +2574,44 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           .catch(function(err) {});
 
         function drawImageCoverAligned(ctx, img, targetW, targetH) {
-          var imgRatio = img.width / img.height;
+          var srcW = img.videoWidth || img.width || targetW;
+          var srcH = img.videoHeight || img.height || targetH;
+          if (!srcW || !srcH) return;
+
+          var imgRatio = srcW / srcH;
           var targetRatio = targetW / targetH;
-          var sx = 0, sy = 0, sWidth = img.width, sHeight = img.height;
+          var sx = 0, sy = 0, sWidth = srcW, sHeight = srcH;
 
           if (imgRatio > targetRatio) {
-            sWidth = img.height * targetRatio;
-            sx = (img.width - sWidth) / 2;
+            sWidth = srcH * targetRatio;
+            sx = (srcW - sWidth) / 2;
           } else if (imgRatio < targetRatio) {
-            sHeight = img.width / targetRatio;
-            sy = (img.height - sHeight) / 2;
+            sHeight = srcW / targetRatio;
+            sy = (srcH - sHeight) / 2;
           }
-          ctx.clearRect(0, 0, targetW, targetH);
           ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, targetW, targetH);
+        }
+
+        function drawImageContainCentered(ctx, img, targetW, targetH) {
+          var srcW = img.videoWidth || img.width || targetW;
+          var srcH = img.videoHeight || img.height || targetH;
+          if (!srcW || !srcH) return;
+
+          var imgRatio = srcW / srcH;
+          var targetRatio = targetW / targetH;
+          var drawW = targetW;
+          var drawH = targetH;
+          var offsetX = 0;
+          var offsetY = 0;
+
+          if (imgRatio > targetRatio) {
+            drawH = targetW / imgRatio;
+            offsetY = (targetH - drawH) / 2;
+          } else {
+            drawW = targetH * imgRatio;
+            offsetX = (targetW - drawW) / 2;
+          }
+          ctx.drawImage(img, 0, 0, srcW, srcH, offsetX, offsetY, drawW, drawH);
         }
 
         window.validateAndApplyUploadedImage = function(dataUrl) {
@@ -2442,6 +2641,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               loopCanvas.width = targetW;
               loopCanvas.height = targetH;
               var lctx = loopCanvas.getContext('2d');
+              lctx.clearRect(0, 0, targetW, targetH);
               drawImageCoverAligned(lctx, img, targetW, targetH);
 
               window.__uploadedImageObj = img;
@@ -2453,6 +2653,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               if (window.__uploadLoopTimer) clearInterval(window.__uploadLoopTimer);
               window.__uploadLoopTimer = setInterval(function() {
                 if (window.__isUploadedMode && window.__uploadedImageObj) {
+                  lctx.clearRect(0, 0, targetW, targetH);
                   drawImageCoverAligned(lctx, window.__uploadedImageObj, targetW, targetH);
                 }
               }, 80);
@@ -2541,6 +2742,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               if (window.__uploadLoopTimer) clearInterval(window.__uploadLoopTimer);
               window.__uploadLoopTimer = setInterval(function() {
                 if (window.__isUploadedMode && window.__uploadedImageObj) {
+                  lctx.clearRect(0, 0, tw, th);
                   drawImageCoverAligned(lctx, window.__uploadedImageObj, tw, th);
                 }
               }, 80);
@@ -2586,24 +2788,15 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                   return za - zb;
                 });
 
-                var w = 720;
-                var h = 1280;
-                if (window.__isUploadedMode && window.__uploadedTargetW && window.__uploadedTargetH) {
-                  w = window.__uploadedTargetW;
-                  h = window.__uploadedTargetH;
-                } else if (validCanvases.length > 0) {
-                  var topC = validCanvases[validCanvases.length - 1];
-                  w = topC.width;
-                  h = topC.height;
-                } else if (activeVideo) {
-                  w = activeVideo.videoWidth;
-                  h = activeVideo.videoHeight;
-                }
+                var w = (activeVideo && activeVideo.videoWidth > 0) ? activeVideo.videoWidth : 720;
+                var h = (activeVideo && activeVideo.videoHeight > 0) ? activeVideo.videoHeight : 960;
 
                 var outCanvas = document.createElement('canvas');
                 outCanvas.width = w;
                 outCanvas.height = h;
                 var ctx = outCanvas.getContext('2d');
+                ctx.fillStyle = '#141013';
+                ctx.fillRect(0, 0, w, h);
 
                 ctx.save();
                 if (window.__isCameraMirrored && !window.__isUploadedMode) {
@@ -2612,14 +2805,14 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 }
 
                 if (window.__isUploadedMode && window.__uploadedImageObj) {
-                  drawImageCoverAligned(ctx, window.__uploadedImageObj, w, h);
+                  drawImageContainCentered(ctx, window.__uploadedImageObj, w, h);
                 } else if (activeVideo) {
-                  ctx.drawImage(activeVideo, 0, 0, w, h);
+                  drawImageContainCentered(ctx, activeVideo, w, h);
                 }
 
                 for (var j = 0; j < validCanvases.length; j++) {
                   try {
-                    ctx.drawImage(validCanvases[j], 0, 0, w, h);
+                    drawImageContainCentered(ctx, validCanvases[j], w, h);
                   } catch (e) {}
                 }
 
@@ -2834,7 +3027,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     setState(() {
       _isMirrorLocked = !_isMirrorLocked;
     });
-    _controller!.runJavaScript("if(window.setCameraMirror) window.setCameraMirror($_isMirrorLocked);");
+    _controller!.runJavaScript(
+        "if(window.setCameraMirror) window.setCameraMirror($_isMirrorLocked);");
   }
 
   void _setBeforeComparison(bool showBefore) {
@@ -2886,7 +3080,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
   void _toggleColorPushPull(String hexColor) {
     final String? currentActive = _activeMakeupStates[_selectedCategory];
-    if (currentActive != null && currentActive.toLowerCase() == hexColor.toLowerCase()) {
+    if (currentActive != null &&
+        currentActive.toLowerCase() == hexColor.toLowerCase()) {
       _clearSpecificCategory(_selectedCategory);
       return;
     }
@@ -2925,10 +3120,12 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
   void _applyTemplate(JsonMap templateItem) {
     final JsonMap templateLayers = JsonMap.from(templateItem['layers'] as Map);
-    final JsonMap? templatePatterns =
-        templateItem['patterns'] is Map ? JsonMap.from(templateItem['patterns'] as Map) : null;
-    final double? templateOpacity =
-        templateItem['opacity'] != null ? double.tryParse(templateItem['opacity'].toString()) : null;
+    final JsonMap? templatePatterns = templateItem['patterns'] is Map
+        ? JsonMap.from(templateItem['patterns'] as Map)
+        : null;
+    final double? templateOpacity = templateItem['opacity'] != null
+        ? double.tryParse(templateItem['opacity'].toString())
+        : null;
 
     setState(() {
       _activeMakeupStates.updateAll((key, value) => null);
@@ -2936,7 +3133,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         if (_activeMakeupStates.containsKey(cat)) {
           _activeMakeupStates[cat] = hex.toString();
           if (templatePatterns != null && templatePatterns.containsKey(cat)) {
-            _activeMakeupPatterns[cat] = int.tryParse(templatePatterns[cat].toString()) ?? 0;
+            _activeMakeupPatterns[cat] =
+                int.tryParse(templatePatterns[cat].toString()) ?? 0;
           }
         }
       });
@@ -2972,16 +3170,22 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
       _activeMakeupStates.updateAll((key, value) => null);
       _selectedColor = null;
     });
-    _controller!.runJavaScript("if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
+    _controller!.runJavaScript(
+        "if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
   }
 
   @override
   Widget build(BuildContext context) {
     final List<StringMap> palettes = _getPalettesForCategory(_selectedCategory);
-    final List<JsonMap> sdkPatterns = _getPatternsForCategory(_selectedCategory);
-    final bool isCurrentCategoryActive = _activeMakeupStates[_selectedCategory] != null;
-    final bool hasAnyActiveMakeup = _activeMakeupStates.values.any((e) => e != null);
-    final String? activeColorForCurrentCat = _activeMakeupStates[_selectedCategory];
+    final List<JsonMap> sdkPatterns =
+        _getPatternsForCategory(_selectedCategory);
+    final bool isCurrentCategoryActive =
+        _activeMakeupStates[_selectedCategory] != null;
+    final int activeLayersCount =
+        _activeMakeupStates.values.where((e) => e != null).length;
+    final bool hasAnyActiveMakeup = activeLayersCount > 0;
+    final String? activeColorForCurrentCat =
+        _activeMakeupStates[_selectedCategory];
     final int activePatternIdx = _activeMakeupPatterns[_selectedCategory] ?? 0;
 
     return Scaffold(
@@ -2999,18 +3203,24 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.videocam_off_outlined, size: 54, color: Colors.white54),
+                    const Icon(Icons.videocam_off_outlined,
+                        size: 54, color: Colors.white54),
                     const SizedBox(height: 12),
                     const Text(
                       'Izin Kamera Diperlukan',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 12),
                     ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE91E63)),
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFFE91E63)),
                       onPressed: () => openAppSettings(),
-                      child: const Text('Buka Pengaturan', style: TextStyle(color: Colors.white)),
+                      child: const Text('Buka Pengaturan',
+                          style: TextStyle(color: Colors.white)),
                     ),
                   ],
                 ),
@@ -3027,15 +3237,18 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
           if (_isValidatingUpload)
             Container(
               color: Colors.black87,
-              child: Center(
+              child: const Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  children: const [
+                  children: [
                     CircularProgressIndicator(color: Color(0xFFE91E63)),
                     SizedBox(height: 14),
                     Text(
                       'Memvalidasi posisi wajah & arah pandang...',
-                      style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600),
                     ),
                   ],
                 ),
@@ -3050,7 +3263,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
               ),
             ),
 
-          // HEADER MINIMALIS
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -3058,73 +3270,44 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 children: [
                   _buildCircleIconBtn(
                     icon: Icons.arrow_back_ios_new_rounded,
+                    tooltip: 'Kembali',
                     onTap: () => Navigator.pop(context),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.45),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.white12),
-                      ),
-                      child: Text(
-                        widget.initialProductName ??
-                            (_isFreeExperiment
-                                ? 'Free Experiment'
-                                : '${widget.undertone.toUpperCase()} Tone'),
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                          letterSpacing: 0.3,
-                        ),
+                  const Spacer(),
+                  Container(
+                    constraints: const BoxConstraints(maxWidth: 190),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.42),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Text(
+                      widget.initialProductName ??
+                          (_isFreeExperiment
+                              ? 'Free Experiment'
+                              : '${widget.undertone.toUpperCase()} Tone'),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                        letterSpacing: 0.3,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const Spacer(),
                   _buildCircleIconBtn(
-                    icon: Icons.groups_rounded,
+                    icon: Icons.help_outline_rounded,
                     color: Colors.amberAccent,
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const CommunityScreen()),
-                      );
-                      _loadCommunityPresetsForMode();
-                    },
+                    tooltip: 'Panduan Try-On',
+                    onTap: _showTryOnGuideSheet,
                   ),
-                  const SizedBox(width: 6),
-                  _buildCircleIconBtn(
-                    icon: Icons.add_photo_alternate_outlined,
-                    color: _isUploadedImageMode ? Colors.amberAccent : Colors.white,
-                    onTap: _pickAndValidateUploadImage,
-                  ),
-                  const SizedBox(width: 6),
-                  if (!_isUploadedImageMode) ...[
-                    _buildCircleIconBtn(
-                      icon: Icons.flip_rounded,
-                      color: _isMirrorLocked ? Colors.amberAccent : Colors.white,
-                      onTap: _toggleCameraMirror,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (hasAnyActiveMakeup) ...[
-                    _buildCircleIconBtn(
-                      icon: Icons.shopping_bag_outlined,
-                      onTap: _showAllActiveProducts,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  _buildCircleIconBtn(
-                    icon: Icons.camera_alt_rounded,
-                    color: const Color(0xFFFF80AB),
-                    onTap: _captureTryOnAndShowReportCard,
-                  ),
+                  const SizedBox(width: 8),
+                  _buildOverflowMenuButton(activeLayersCount),
                 ],
               ),
             ),
@@ -3132,26 +3315,28 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
           if (_isUploadedImageMode && !_isComparingBefore)
             Positioned(
-              top: MediaQuery.of(context).padding.top + 62,
+              top: MediaQuery.of(context).padding.top + 58,
               left: 0,
               right: 0,
               child: Center(
                 child: GestureDetector(
                   onTap: _switchBackToLiveCamera,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
                     decoration: BoxDecoration(
                       color: Colors.black.withOpacity(0.75),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: Colors.amberAccent, width: 1),
                     ),
-                    child: Row(
+                    child: const Row(
                       mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        Icon(Icons.photo_camera_front_rounded, size: 14, color: Colors.amberAccent),
-                        SizedBox(width: 6),
+                      children: [
+                        Icon(Icons.photo_camera_front_rounded,
+                            size: 13, color: Colors.amberAccent),
+                        SizedBox(width: 5),
                         Text(
-                          'MODE FOTO UPLOAD • Kembali ke Kamera Live',
+                          'Foto Upload • Kembali ke Live',
                           style: TextStyle(
                             color: Colors.amberAccent,
                             fontWeight: FontWeight.bold,
@@ -3167,12 +3352,13 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
 
           if (_isComparingBefore)
             Positioned(
-              top: MediaQuery.of(context).padding.top + 64,
+              top: MediaQuery.of(context).padding.top + 58,
               left: 0,
               right: 0,
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                   decoration: BoxDecoration(
                     color: Colors.black.withOpacity(0.7),
                     borderRadius: BorderRadius.circular(20),
@@ -3198,102 +3384,105 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Bar Aksi Cepat saat Makeup Aktif: Reset, Bagikan Preset ke Community, & Compare
-                    if (hasAnyActiveMakeup)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            GestureDetector(
-                              onTap: _clearAllMakeup,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.6),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white24),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: const [
-                                    Icon(Icons.refresh_rounded, size: 14, color: Colors.white),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      'Reset',
-                                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => _showPublishToCommunityDialog(postType: 'preset'),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFE91E63).withOpacity(0.92),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white30),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: const [
-                                    Icon(Icons.ios_share_rounded, size: 14, color: Colors.white),
-                                    SizedBox(width: 5),
-                                    Text(
-                                      'Bagikan Preset',
-                                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            GestureDetector(
-                              onTap: () => _setBeforeComparison(!_isComparingBefore),
-                              onLongPressStart: (_) => _setBeforeComparison(true),
-                              onLongPressEnd: (_) => _setBeforeComparison(false),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: _isComparingBefore
-                                      ? Colors.amberAccent
-                                      : Colors.black.withOpacity(0.6),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: _isComparingBefore ? Colors.amberAccent : Colors.white24,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 22, vertical: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          hasAnyActiveMakeup
+                              ? _buildPillActionBtn(
+                                  icon: Icons.refresh_rounded,
+                                  label: 'Reset',
+                                  onTap: _clearAllMakeup,
+                                )
+                              : const SizedBox(width: 78),
+                          GestureDetector(
+                            onTap: _captureTryOnAndShowReportCard,
+                            child: Container(
+                              width: 56,
+                              height: 56,
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border:
+                                    Border.all(color: Colors.white, width: 2.5),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.35),
+                                    blurRadius: 10,
                                   ),
+                                ],
+                              ),
+                              child: Container(
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFE91E63),
+                                  shape: BoxShape.circle,
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.compare_rounded,
-                                      size: 14,
-                                      color: _isComparingBefore ? Colors.black : Colors.white,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Compare',
-                                      style: TextStyle(
-                                        color: _isComparingBefore ? Colors.black : Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
+                                child: const Icon(
+                                  Icons.camera_alt_rounded,
+                                  color: Colors.white,
+                                  size: 24,
+                                ),
+                              ),
+                            ),
+                          ),
+                          hasAnyActiveMakeup
+                              ? GestureDetector(
+                                  onTap: () => _setBeforeComparison(
+                                      !_isComparingBefore),
+                                  onLongPressStart: (_) =>
+                                      _setBeforeComparison(true),
+                                  onLongPressEnd: (_) =>
+                                      _setBeforeComparison(false),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: _isComparingBefore
+                                          ? Colors.amberAccent
+                                          : Colors.black.withOpacity(0.55),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: _isComparingBefore
+                                            ? Colors.amberAccent
+                                            : Colors.white24,
                                       ),
                                     ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.compare_rounded,
+                                          size: 14,
+                                          color: _isComparingBefore
+                                              ? Colors.black
+                                              : Colors.white,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'Compare',
+                                          style: TextStyle(
+                                            color: _isComparingBefore
+                                                ? Colors.black
+                                                : Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox(width: 78),
+                        ],
                       ),
-
+                    ),
                     Container(
-                      margin: const EdgeInsets.fromLTRB(12, 2, 12, 10),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF141013).withOpacity(0.88),
+                        color: const Color(0xFF141013).withOpacity(0.86),
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(color: Colors.white12),
                       ),
@@ -3301,397 +3490,479 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _isPanelExpanded = !_isPanelExpanded),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: isCurrentCategoryActive ? const Color(0xFFE91E63) : Colors.white38,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      _selectedCategory.toUpperCase(),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 0.8,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                Icon(
-                                  _isPanelExpanded
-                                      ? Icons.keyboard_arrow_down_rounded
-                                      : Icons.keyboard_arrow_up_rounded,
-                                  color: Colors.white70,
-                                  size: 22,
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          if (_isPanelExpanded) ...[
-                            const SizedBox(height: 8),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: _categories.map((cat) {
-                                  final String catId = cat['id'].toString();
-                                  final String catLabel = cat['label'].toString();
-                                  final bool isSelected = _selectedCategory == catId;
-                                  final bool hasActiveMakeup = _activeMakeupStates[catId] != null;
-
-                                  return GestureDetector(
-                                    onTap: () {
-                                      if (isSelected && hasActiveMakeup) {
-                                        _clearSpecificCategory(catId);
-                                      } else {
-                                        setState(() => _selectedCategory = catId);
-                                        _updateMatchedProduct();
-                                      }
-                                    },
-                                    child: Container(
-                                      margin: const EdgeInsets.only(right: 6),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: isSelected ? const Color(0xFFE91E63) : Colors.white.withOpacity(0.08),
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            catLabel,
-                                            style: TextStyle(
-                                              color: isSelected ? Colors.white : Colors.white70,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                          if (hasActiveMakeup) ...[
-                                            const SizedBox(width: 4),
-                                            Container(
-                                              width: 5,
-                                              height: 5,
-                                              decoration: const BoxDecoration(
-                                                color: Colors.amberAccent,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-
-                            SizedBox(
-                              height: 32,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: sdkPatterns.length,
-                                itemBuilder: (context, index) {
-                                  final pat = sdkPatterns[index];
-                                  final int pIdx = (pat['index'] as int?) ?? index;
-                                  final String pLabel = pat['label'].toString();
-                                  final String? pImage = pat['image']?.toString();
-                                  final bool isPatternSelected =
-                                      isCurrentCategoryActive && activePatternIdx == pIdx;
-
-                                  return GestureDetector(
-                                    onTap: () => _togglePatternPushPull(pIdx),
-                                    child: Container(
-                                      margin: const EdgeInsets.only(right: 6),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: isPatternSelected
-                                            ? Colors.white
-                                            : Colors.white.withOpacity(0.07),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: isPatternSelected ? Colors.white : Colors.white12,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (pImage != null && pImage.isNotEmpty) ...[
-                                            ClipRRect(
-                                              borderRadius: BorderRadius.circular(4),
-                                              child: Image.network(
-                                                pImage,
-                                                width: 16,
-                                                height: 16,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 5),
-                                          ],
-                                          Text(
-                                            pLabel,
-                                            style: TextStyle(
-                                              color: isPatternSelected ? Colors.black : Colors.white70,
-                                              fontSize: 10.5,
-                                              fontWeight: isPatternSelected ? FontWeight.bold : FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-
-                            SizedBox(
-                              height: 50,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: palettes.length,
-                                itemBuilder: (context, idx) {
-                                  final item = palettes[idx];
-                                  final String hex = item['hex'].toString();
-                                  final String shadeName = item['name'].toString();
-                                  final bool isSelected = isCurrentCategoryActive &&
-                                      activeColorForCurrentCat?.toLowerCase() == hex.toLowerCase();
-                                  final Color colorObj = Color(int.parse(hex.replaceFirst('#', '0xFF')));
-
-                                  return GestureDetector(
-                                    onTap: () => _toggleColorPushPull(hex),
-                                    child: Container(
-                                      margin: const EdgeInsets.only(right: 10),
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          AnimatedContainer(
-                                            duration: const Duration(milliseconds: 150),
-                                            width: isSelected ? 30 : 26,
-                                            height: isSelected ? 30 : 26,
-                                            decoration: BoxDecoration(
-                                              color: colorObj,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: isSelected ? Colors.white : Colors.white30,
-                                                width: isSelected ? 2.2 : 1.0,
-                                              ),
-                                            ),
-                                            child: isSelected
-                                                ? const Icon(Icons.close_rounded, size: 13, color: Colors.white)
-                                                : null,
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            shadeName,
-                                            style: TextStyle(
-                                              color: isSelected ? Colors.white : Colors.white54,
-                                              fontSize: 8.5,
-                                              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-
-                            Row(
-                              children: [
-                                const Text(
-                                  'Opacity',
-                                  style: TextStyle(color: Colors.white54, fontSize: 10),
-                                ),
-                                Expanded(
-                                  child: SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      trackHeight: 2.5,
-                                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
-                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                                    ),
-                                    child: Slider(
-                                      activeColor: const Color(0xFFE91E63),
-                                      inactiveColor: Colors.white12,
-                                      value: _makeupOpacity,
-                                      min: 0.1,
-                                      max: 1.0,
-                                      onChanged: (val) {
-                                        setState(() => _makeupOpacity = val);
-                                        _syncLayersToSdk();
-                                      },
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  '${(_makeupOpacity * 100).toInt()}%',
-                                  style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w600),
-                                ),
-                                const SizedBox(width: 6),
+                          Row(
+                            children: [
+                              _buildPanelSubTab('Warna', 0),
+                              const SizedBox(width: 6),
+                              _buildPanelSubTab('Gaya', 1),
+                              const SizedBox(width: 6),
+                              _buildPanelSubTab('Look', 2),
+                              const Spacer(),
+                              if (hasAnyActiveMakeup) ...[
                                 GestureDetector(
-                                  onTap: () {
-                                    if ((_makeupOpacity - _defaultMakeupOpacity).abs() > 0.005) {
-                                      setState(() => _makeupOpacity = _defaultMakeupOpacity);
-                                      _syncLayersToSdk();
-                                    }
-                                  },
+                                  onTap: () => _showPublishToCommunityDialog(
+                                      postType: 'preset'),
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 5),
                                     decoration: BoxDecoration(
-                                      color: (_makeupOpacity - _defaultMakeupOpacity).abs() > 0.005
-                                          ? const Color(0xFFE91E63).withOpacity(0.25)
-                                          : Colors.white.withOpacity(0.06),
-                                      borderRadius: BorderRadius.circular(8),
+                                      color: const Color(0xFFE91E63)
+                                          .withOpacity(0.22),
+                                      borderRadius: BorderRadius.circular(12),
                                       border: Border.all(
-                                        color: (_makeupOpacity - _defaultMakeupOpacity).abs() > 0.005
-                                            ? const Color(0xFFFF80AB)
-                                            : Colors.white12,
-                                      ),
+                                          color: const Color(0xFFE91E63)
+                                              .withOpacity(0.6)),
                                     ),
-                                    child: Row(
+                                    child: const Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(
-                                          Icons.restart_alt_rounded,
-                                          size: 12,
-                                          color: (_makeupOpacity - _defaultMakeupOpacity).abs() > 0.005
-                                              ? const Color(0xFFFF80AB)
-                                              : Colors.white38,
-                                        ),
-                                        const SizedBox(width: 2),
+                                        Icon(Icons.ios_share_rounded,
+                                            size: 12, color: Color(0xFFFF80AB)),
+                                        SizedBox(width: 4),
                                         Text(
-                                          'Default',
+                                          'Share',
                                           style: TextStyle(
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.w600,
-                                            color: (_makeupOpacity - _defaultMakeupOpacity).abs() > 0.005
-                                                ? const Color(0xFFFF80AB)
-                                                : Colors.white38,
+                                            color: Color(0xFFFF80AB),
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.bold,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
                               ],
-                            ),
-
-                            if (_isFreeExperiment) ...[
-                              const SizedBox(height: 4),
+                              GestureDetector(
+                                onTap: () => setState(() =>
+                                    _isPanelExpanded = !_isPanelExpanded),
+                                child: Container(
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.08),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    _isPanelExpanded
+                                        ? Icons.keyboard_arrow_down_rounded
+                                        : Icons.keyboard_arrow_up_rounded,
+                                    color: Colors.white70,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_isPanelExpanded) ...[
+                            const SizedBox(height: 10),
+                            if (_activeControlTab == 0 ||
+                                _activeControlTab == 1) ...[
                               SingleChildScrollView(
                                 scrollDirection: Axis.horizontal,
                                 child: Row(
-                                  children: [
-                                    _buildModeChip('Preset', 'preset'),
-                                    const SizedBox(width: 5),
-                                    _buildModeChip('Warm', 'warm'),
-                                    const SizedBox(width: 5),
-                                    _buildModeChip('Cool', 'cool'),
-                                    const SizedBox(width: 5),
-                                    _buildModeChip('Neutral', 'neutral'),
-                                    const SizedBox(width: 5),
-                                    _buildModeChip('RGB', 'custom'),
-                                  ],
+                                  children: _categories.map((cat) {
+                                    final String catId = cat['id'].toString();
+                                    final String catLabel =
+                                        cat['label'].toString();
+                                    final bool isSelected =
+                                        _selectedCategory == catId;
+                                    final bool hasActiveMakeup =
+                                        _activeMakeupStates[catId] != null;
+
+                                    return GestureDetector(
+                                      onTap: () {
+                                        if (isSelected && hasActiveMakeup) {
+                                          _clearSpecificCategory(catId);
+                                        } else {
+                                          setState(
+                                              () => _selectedCategory = catId);
+                                          _updateMatchedProduct();
+                                        }
+                                      },
+                                      child: Container(
+                                        margin: const EdgeInsets.only(right: 6),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? const Color(0xFFE91E63)
+                                              : Colors.white.withOpacity(0.08),
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              catLabel,
+                                              style: TextStyle(
+                                                color: isSelected
+                                                    ? Colors.white
+                                                    : Colors.white70,
+                                                fontWeight: isSelected
+                                                    ? FontWeight.bold
+                                                    : FontWeight.w500,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                            if (hasActiveMakeup) ...[
+                                              const SizedBox(width: 5),
+                                              Container(
+                                                width: 5,
+                                                height: 5,
+                                                decoration: const BoxDecoration(
+                                                  color: Colors.amberAccent,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
                                 ),
                               ),
-                              if (_experimentMode == 'custom') ...[
-                                const SizedBox(height: 6),
-                                Row(
-                                  children: [
-                                    _buildMiniRgbSlider('R', _customRed, Colors.redAccent, (v) => _customRed = v),
-                                    _buildMiniRgbSlider('G', _customGreen, Colors.greenAccent, (v) => _customGreen = v),
-                                    _buildMiniRgbSlider('B', _customBlue, Colors.blueAccent, (v) => _customBlue = v),
-                                  ],
-                                ),
-                              ],
+                              const SizedBox(height: 12),
                             ],
+                            if (_activeControlTab == 0) ...[
+                              SizedBox(
+                                height: 54,
+                                child: ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: palettes.length,
+                                  itemBuilder: (context, idx) {
+                                    final item = palettes[idx];
+                                    final String hex = item['hex'].toString();
+                                    final String shadeName =
+                                        item['name'].toString();
+                                    final bool isSelected =
+                                        isCurrentCategoryActive &&
+                                            activeColorForCurrentCat
+                                                    ?.toLowerCase() ==
+                                                hex.toLowerCase();
+                                    final Color colorObj = Color(int.parse(
+                                        hex.replaceFirst('#', '0xFF')));
 
-                            const SizedBox(height: 6),
-
-                            SizedBox(
-                              height: 26,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _makeupTemplates.length,
-                                itemBuilder: (context, idx) {
-                                  final tpl = _makeupTemplates[idx];
-                                  final bool isCommunity = tpl['is_community'] == true;
-                                  return GestureDetector(
-                                    onTap: () => _applyTemplate(tpl),
-                                    child: Container(
-                                      margin: const EdgeInsets.only(right: 6),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: isCommunity
-                                            ? Colors.amberAccent.withOpacity(0.22)
-                                            : const Color(0xFFE91E63).withOpacity(0.18),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: isCommunity
-                                              ? Colors.amberAccent.withOpacity(0.6)
-                                              : const Color(0xFFE91E63).withOpacity(0.35),
+                                    return GestureDetector(
+                                      onTap: () => _toggleColorPushPull(hex),
+                                      child: Container(
+                                        margin:
+                                            const EdgeInsets.only(right: 12),
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 150),
+                                              width: isSelected ? 34 : 28,
+                                              height: isSelected ? 34 : 28,
+                                              decoration: BoxDecoration(
+                                                color: colorObj,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: isSelected
+                                                      ? Colors.white
+                                                      : Colors.white30,
+                                                  width: isSelected ? 2.4 : 1.0,
+                                                ),
+                                              ),
+                                              child: isSelected
+                                                  ? const Icon(
+                                                      Icons.close_rounded,
+                                                      size: 14,
+                                                      color: Colors.white)
+                                                  : null,
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              shadeName,
+                                              style: TextStyle(
+                                                color: isSelected
+                                                    ? Colors.white
+                                                    : Colors.white60,
+                                                fontSize: 9,
+                                                fontWeight: isSelected
+                                                    ? FontWeight.bold
+                                                    : FontWeight.normal,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      child: Text(
-                                        tpl['name'].toString(),
-                                        style: TextStyle(
-                                          color: isCommunity ? Colors.amberAccent : Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: isCommunity ? FontWeight.bold : FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-
-                            const SizedBox(height: 8),
-
-                            GestureDetector(
-                              onTap: _showMatchedProductDetail,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.06),
-                                  borderRadius: BorderRadius.circular(12),
+                                    );
+                                  },
                                 ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        _matchedProduct != null
-                                            ? '${_matchedProduct!['brand']} • ${_matchedProduct!['product_name']}'
-                                            : 'Rekomendasi ${_selectedCategory.toUpperCase()}',
-                                        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w500),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                            if (_activeControlTab == 1) ...[
+                              SizedBox(
+                                height: 34,
+                                child: ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: sdkPatterns.length,
+                                  itemBuilder: (context, index) {
+                                    final pat = sdkPatterns[index];
+                                    final int pIdx =
+                                        (pat['index'] as int?) ?? index;
+                                    final String pLabel =
+                                        pat['label'].toString();
+                                    final String? pImage =
+                                        pat['image']?.toString();
+                                    final bool isPatternSelected =
+                                        isCurrentCategoryActive &&
+                                            activePatternIdx == pIdx;
+
+                                    return GestureDetector(
+                                      onTap: () => _togglePatternPushPull(pIdx),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(right: 8),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: isPatternSelected
+                                              ? Colors.white
+                                              : Colors.white.withOpacity(0.08),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: isPatternSelected
+                                                ? Colors.white
+                                                : Colors.white12,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (pImage != null &&
+                                                pImage.isNotEmpty) ...[
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                                child: Image.network(
+                                                  pImage,
+                                                  width: 16,
+                                                  height: 16,
+                                                  fit: BoxFit.cover,
+                                                  errorBuilder: (_, __, ___) =>
+                                                      const SizedBox.shrink(),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            Text(
+                                              pLabel,
+                                              style: TextStyle(
+                                                color: isPatternSelected
+                                                    ? Colors.black
+                                                    : Colors.white70,
+                                                fontSize: 11,
+                                                fontWeight: isPatternSelected
+                                                    ? FontWeight.bold
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  const Text(
+                                    'Intensitas',
+                                    style: TextStyle(
+                                        color: Colors.white60, fontSize: 10.5),
+                                  ),
+                                  Expanded(
+                                    child: SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        trackHeight: 2.5,
+                                        thumbShape:
+                                            const RoundSliderThumbShape(
+                                                enabledThumbRadius: 6),
+                                        overlayShape:
+                                            const RoundSliderOverlayShape(
+                                                overlayRadius: 11),
+                                      ),
+                                      child: Slider(
+                                        activeColor: const Color(0xFFE91E63),
+                                        inactiveColor: Colors.white12,
+                                        value: _makeupOpacity,
+                                        min: 0.1,
+                                        max: 1.0,
+                                        onChanged: (val) {
+                                          setState(() => _makeupOpacity = val);
+                                          _syncLayersToSdk();
+                                        },
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
-                                    const Text(
-                                      'Detail ›',
-                                      style: TextStyle(color: Color(0xFFFF80AB), fontSize: 10.5, fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    '${(_makeupOpacity * 100).toInt()}%',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  if ((_makeupOpacity - _defaultMakeupOpacity)
+                                          .abs() >
+                                      0.005) ...[
+                                    const SizedBox(width: 6),
+                                    GestureDetector(
+                                      onTap: () {
+                                        setState(() => _makeupOpacity =
+                                            _defaultMakeupOpacity);
+                                        _syncLayersToSdk();
+                                      },
+                                      child: const Icon(
+                                        Icons.restart_alt_rounded,
+                                        size: 16,
+                                        color: Color(0xFFFF80AB),
+                                      ),
                                     ),
                                   ],
+                                ],
+                              ),
+                            ],
+                            if (_activeControlTab == 2) ...[
+                              if (_isFreeExperiment) ...[
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      _buildModeChip('Semua Preset', 'preset'),
+                                      const SizedBox(width: 6),
+                                      _buildModeChip('Warm', 'warm'),
+                                      const SizedBox(width: 6),
+                                      _buildModeChip('Cool', 'cool'),
+                                      const SizedBox(width: 6),
+                                      _buildModeChip('Neutral', 'neutral'),
+                                      const SizedBox(width: 6),
+                                      _buildModeChip('Custom RGB', 'custom'),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                if (_experimentMode == 'custom') ...[
+                                  Row(
+                                    children: [
+                                      _buildMiniRgbSlider(
+                                          'R',
+                                          _customRed,
+                                          Colors.redAccent,
+                                          (v) => _customRed = v),
+                                      _buildMiniRgbSlider(
+                                          'G',
+                                          _customGreen,
+                                          Colors.greenAccent,
+                                          (v) => _customGreen = v),
+                                      _buildMiniRgbSlider(
+                                          'B',
+                                          _customBlue,
+                                          Colors.blueAccent,
+                                          (v) => _customBlue = v),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                              ],
+                              SizedBox(
+                                height: 32,
+                                child: ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: _makeupTemplates.length,
+                                  itemBuilder: (context, idx) {
+                                    final tpl = _makeupTemplates[idx];
+                                    final bool isCommunity =
+                                        tpl['is_community'] == true;
+                                    return GestureDetector(
+                                      onTap: () => _applyTemplate(tpl),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(right: 8),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: isCommunity
+                                              ? Colors.amberAccent
+                                                  .withOpacity(0.20)
+                                              : const Color(0xFFE91E63)
+                                                  .withOpacity(0.20),
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: isCommunity
+                                                ? Colors.amberAccent
+                                                    .withOpacity(0.55)
+                                                : const Color(0xFFE91E63)
+                                                    .withOpacity(0.45),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          tpl['name'].toString(),
+                                          style: TextStyle(
+                                            color: isCommunity
+                                                ? Colors.amberAccent
+                                                : Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
-                            ),
+                            ],
+                            if (isCurrentCategoryActive) ...[
+                              const SizedBox(height: 10),
+                              GestureDetector(
+                                onTap: _showMatchedProductDetail,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.07),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.shopping_bag_outlined,
+                                          size: 13, color: Color(0xFFFF80AB)),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          _matchedProduct != null
+                                              ? '${_matchedProduct!['brand']} • ${_matchedProduct!['product_name']}'
+                                              : 'Rekomendasi ${_selectedCategory.toUpperCase()}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Text(
+                                        'Detail ›',
+                                        style: TextStyle(
+                                          color: Color(0xFFFF80AB),
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ],
                       ),
@@ -3705,24 +3976,203 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     );
   }
 
-  Widget _buildCircleIconBtn({
+  Widget _buildPanelSubTab(String label, int index) {
+    final bool isSelected = _activeControlTab == index;
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _activeControlTab = index;
+          _isPanelExpanded = true;
+        });
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected ? Colors.black : Colors.white60,
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPillActionBtn({
     required IconData icon,
+    required String label,
     required VoidCallback onTap,
-    Color color = Colors.white,
   }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 36,
-        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.55),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: Colors.white),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverflowMenuButton(int activeLayersCount) {
+    return PopupMenuButton<String>(
+      tooltip: 'Opsi Lainnya',
+      color: const Color(0xFF1E171B),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Colors.white12),
+      ),
+      onSelected: (value) async {
+        if (value == 'upload') {
+          _pickAndValidateUploadImage();
+        } else if (value == 'mirror') {
+          _toggleCameraMirror();
+        } else if (value == 'products') {
+          _showAllActiveProducts();
+        } else if (value == 'community') {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const CommunityScreen()),
+          );
+          _loadCommunityPresetsForMode();
+        }
+      },
+      itemBuilder: (ctx) => [
+        const PopupMenuItem<String>(
+          value: 'upload',
+          child: Row(
+            children: [
+              Icon(Icons.add_photo_alternate_outlined,
+                  color: Colors.white, size: 19),
+              SizedBox(width: 10),
+              Text('Try-On dari Foto Galeri',
+                  style: TextStyle(color: Colors.white, fontSize: 13)),
+            ],
+          ),
+        ),
+        if (!_isUploadedImageMode)
+          PopupMenuItem<String>(
+            value: 'mirror',
+            child: Row(
+              children: [
+                Icon(
+                  Icons.flip_rounded,
+                  color: _isMirrorLocked ? Colors.amberAccent : Colors.white,
+                  size: 19,
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  _isMirrorLocked
+                      ? 'Matikan Mirror Kamera'
+                      : 'Aktifkan Mirror Kamera',
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        PopupMenuItem<String>(
+          value: 'products',
+          child: Row(
+            children: [
+              const Icon(Icons.shopping_bag_outlined,
+                  color: Color(0xFFFF80AB), size: 19),
+              const SizedBox(width: 10),
+              Text(
+                'Makeup Digunakan ($activeLayersCount)',
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        const PopupMenuItem<String>(
+          value: 'community',
+          child: Row(
+            children: [
+              Icon(Icons.groups_rounded, color: Colors.amberAccent, size: 19),
+              SizedBox(width: 10),
+              Text('Jelajahi Community',
+                  style: TextStyle(color: Colors.white, fontSize: 13)),
+            ],
+          ),
+        ),
+      ],
+      child: Container(
+        width: 38,
+        height: 38,
         decoration: BoxDecoration(
           color: Colors.black.withOpacity(0.45),
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white12),
         ),
-        child: Icon(icon, color: color, size: 17),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            const Icon(Icons.more_vert_rounded, color: Colors.white, size: 19),
+            if (activeLayersCount > 0)
+              Positioned(
+                top: 7,
+                right: 7,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFE91E63),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
+  }
+
+  Widget _buildCircleIconBtn({
+    required IconData icon,
+    required VoidCallback onTap,
+    Color color = Colors.white,
+    String? tooltip,
+  }) {
+    final btn = GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.45),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white12),
+        ),
+        child: Icon(icon, color: color, size: 18),
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(message: tooltip, child: btn);
+    }
+    return btn;
   }
 
   Widget _buildMiniRgbSlider(
@@ -3734,12 +4184,17 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
     return Expanded(
       child: Row(
         children: [
-          Text(label, style: TextStyle(color: activeColor, fontSize: 9.5, fontWeight: FontWeight.bold)),
+          Text(label,
+              style: TextStyle(
+                  color: activeColor,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.bold)),
           Expanded(
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 2,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4.5),
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 4.5),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 8),
               ),
               child: Slider(
@@ -3751,7 +4206,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
                 onChanged: (val) {
                   setState(() {
                     onUpdate(val);
-                    final hex = _rgbToHex(_customRed.toInt(), _customGreen.toInt(), _customBlue.toInt());
+                    final hex = _rgbToHex(_customRed.toInt(),
+                        _customGreen.toInt(), _customBlue.toInt());
                     _selectedColor = hex;
                     _activeMakeupStates[_selectedCategory] = hex;
                   });
@@ -3775,16 +4231,18 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen> with WidgetsBin
         _loadCommunityPresetsForMode();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFE91E63) : Colors.white.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(10),
+          color: isSelected
+              ? const Color(0xFFE91E63)
+              : Colors.white.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Text(
           label,
           style: TextStyle(
             color: isSelected ? Colors.white : Colors.white70,
-            fontSize: 9.5,
+            fontSize: 10,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
         ),
