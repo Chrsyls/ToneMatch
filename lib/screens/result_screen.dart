@@ -12,11 +12,13 @@ import 'virtual_try_on_screen.dart';
 class ResultScreen extends StatefulWidget {
   final String detectedUndertone;
   final String? imagePath;
+  final String? initialPersonName;
 
   const ResultScreen({
     super.key,
     required this.detectedUndertone,
     this.imagePath,
+    this.initialPersonName,
   });
 
   @override
@@ -33,11 +35,38 @@ class _ResultScreenState extends State<ResultScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedCategory = 'all';
 
+  // State untuk Labeling / Penamaan Orang pada Hasil Klasifikasi
+  String _defaultPersonName = 'Person 1';
+  String _personLabel = 'Person 1';
+  bool _isCustomLabeled = false;
+
   @override
   void initState() {
     super.initState();
+    _initPersonLabel();
     _initAndFetch();
     _searchController.addListener(_filterProducts);
+  }
+
+  Future<void> _initPersonLabel() async {
+    final prefs = await SharedPreferences.getInstance();
+    final int nextCounter = (prefs.getInt('tonematch_person_counter') ?? 0) + 1;
+    await prefs.setInt('tonematch_person_counter', nextCounter);
+
+    final String generatedDefault = 'Person $nextCounter';
+    final String? provided = widget.initialPersonName?.trim();
+
+    if (!mounted) return;
+    setState(() {
+      _defaultPersonName = generatedDefault;
+      if (provided != null && provided.isNotEmpty) {
+        _personLabel = provided;
+        _isCustomLabeled = true;
+      } else {
+        _personLabel = generatedDefault;
+        _isCustomLabeled = false;
+      }
+    });
   }
 
   Future<void> _initAndFetch() async {
@@ -50,6 +79,113 @@ class _ResultScreenState extends State<ResultScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _showEditPersonLabelDialog() {
+    final TextEditingController labelCtrl = TextEditingController(
+      text: _isCustomLabeled ? _personLabel : '',
+    );
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFCE4EC),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.person_pin_rounded, color: Color(0xFFE91E63), size: 22),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Label Nama Orang',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF4A2333),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Beri nama untuk hasil analisis undertone ini (kosongkan jika ingin memakai nama default).',
+                style: TextStyle(fontSize: 12.5, color: Color(0xFF7A5C61), height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: labelCtrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 32,
+                decoration: InputDecoration(
+                  labelText: 'Nama / Label Orang',
+                  hintText: 'Contoh: $_defaultPersonName, Rina, Klien A',
+                  prefixIcon: const Icon(Icons.badge_outlined, color: Color(0xFFE91E63)),
+                  filled: true,
+                  fillColor: const Color(0xFFFFF5F8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0xFFF8BBD0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0xFFE91E63), width: 1.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  _personLabel = _defaultPersonName;
+                  _isCustomLabeled = false;
+                });
+                Navigator.pop(ctx);
+              },
+              child: Text(
+                'Pakai Default ($_defaultPersonName)',
+                style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 12),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFE91E63),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () {
+                final input = labelCtrl.text.trim();
+                setState(() {
+                  if (input.isEmpty) {
+                    _personLabel = _defaultPersonName;
+                    _isCustomLabeled = false;
+                  } else {
+                    _personLabel = input;
+                    _isCustomLabeled = true;
+                  }
+                });
+                Navigator.pop(ctx);
+              },
+              child: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _fetchRecommendations() async {
@@ -65,7 +201,7 @@ class _ResultScreenState extends State<ResultScreen> {
           setState(() {
             _recommendations = (data['data'] ?? []).where((prod) {
               final prodTone = (prod['undertone'] ?? '').toString().toLowerCase();
-              return prodTone == targetTone || prodTone == 'neutral';
+              return prodTone == targetTone;
             }).toList();
             _filterProducts();
           });
@@ -80,20 +216,63 @@ class _ResultScreenState extends State<ResultScreen> {
     }
   }
 
+  // Klasifikasi produk diperbaiki urutannya dari yang paling spesifik agar tidak salah kategori
   String _detectCategory(String productName) {
     final lower = productName.toLowerCase();
-    if (lower.contains('lip') || lower.contains('tint') || lower.contains('matte') || lower.contains('gloss') || lower.contains('cream') || lower.contains('rouge')) {
-      return 'lip';
-    }
-    if (lower.contains('cushion') || lower.contains('foundation') || lower.contains('concealer') || lower.contains('base') || lower.contains('mousse')) {
-      return 'base';
-    }
-    if (lower.contains('powder') || lower.contains('cake') || lower.contains('loose') || lower.contains('compact')) {
-      return 'powder';
-    }
-    if (lower.contains('blush') || lower.contains('cheek') || lower.contains('eye') || lower.contains('palette') || lower.contains('bronzer')) {
+
+    // 1. Cek Eye & Blush terlebih dahulu (sebelum kata umum seperti 'matte' atau 'cream')
+    if (lower.contains('eyeshadow') ||
+        lower.contains('eye shadow') ||
+        lower.contains('eyeliner') ||
+        lower.contains('eye liner') ||
+        lower.contains('mascara') ||
+        lower.contains('brow') ||
+        lower.contains('palette') ||
+        lower.contains('crayon') ||
+        lower.contains('kohl') ||
+        lower.contains('blush') ||
+        lower.contains('cheek') ||
+        lower.contains('bronzer') ||
+        lower.contains('contour') ||
+        lower.contains('highlighter')) {
       return 'blush_eye';
     }
+
+    // 2. Cek Powder (bedak) sebelum Foundation/Base
+    if (lower.contains('powder') ||
+        lower.contains('two way cake') ||
+        lower.contains('loose') ||
+        lower.contains('compact') ||
+        lower.contains('setting')) {
+      return 'powder';
+    }
+
+    // 3. Cek Base / Complexion
+    if (lower.contains('cushion') ||
+        lower.contains('foundation') ||
+        lower.contains('concealer') ||
+        lower.contains('bb cream') ||
+        lower.contains('cc cream') ||
+        lower.contains('skin tint') ||
+        lower.contains('primer') ||
+        lower.contains('base') ||
+        lower.contains('mousse')) {
+      return 'base';
+    }
+
+    // 4. Cek Lip Products
+    if (lower.contains('lip') ||
+        lower.contains('tint') ||
+        lower.contains('lipstick') ||
+        lower.contains('lipcream') ||
+        lower.contains('lip cream') ||
+        lower.contains('gloss') ||
+        lower.contains('balm') ||
+        lower.contains('stain') ||
+        lower.contains('rouge')) {
+      return 'lip';
+    }
+
     return 'base';
   }
 
@@ -101,19 +280,25 @@ class _ResultScreenState extends State<ResultScreen> {
     final lower = productName.toLowerCase();
     final tone = widget.detectedUndertone.toLowerCase();
 
-    if (lower.contains('blush') || lower.contains('cheek')) {
+    if (lower.contains('eyeliner') || lower.contains('eye liner') || lower.contains('kohl')) {
+      return {
+        'category': 'eyeliner',
+        'color': tone == 'cool' ? '#1B2845' : (tone == 'warm' ? '#4A3525' : '#1A1A1A'),
+      };
+    }
+    if (lower.contains('blush') || lower.contains('cheek') || lower.contains('bronzer')) {
       return {
         'category': 'blush',
         'color': tone == 'cool' ? '#C85A7C' : (tone == 'warm' ? '#E05A47' : '#C05C67'),
       };
     }
-    if (lower.contains('eyeshadow') || lower.contains('palette') || lower.contains('eye')) {
+    if (lower.contains('eyeshadow') || lower.contains('eye shadow') || lower.contains('palette') || lower.contains('eye') || lower.contains('crayon')) {
       return {
         'category': 'eyeshadow',
         'color': tone == 'cool' ? '#8E44AD' : (tone == 'warm' ? '#B55239' : '#A84A5C'),
       };
     }
-    if (lower.contains('cushion') || lower.contains('foundation') || lower.contains('powder') || lower.contains('concealer') || lower.contains('base')) {
+    if (lower.contains('cushion') || lower.contains('foundation') || lower.contains('powder') || lower.contains('concealer') || lower.contains('base') || lower.contains('mousse')) {
       return {
         'category': 'foundation',
         'color': tone == 'cool' ? '#ECC4B2' : (tone == 'warm' ? '#E5B88B' : '#E2B89A'),
@@ -180,11 +365,22 @@ class _ResultScreenState extends State<ResultScreen> {
     return currencyFormatter.format(parsedPrice);
   }
 
+  String _getUndertoneDescription() {
+    final tone = widget.detectedUndertone.toLowerCase();
+    if (tone == 'warm') {
+      return 'Kulit Anda memiliki rona dasar keemasan, kuning langsat, atau persik (peachy). Biasanya pembuluh darah di pergelangan tangan tampak kehijauan dan kulit mudah tampak eksotis kecokelatan saat terkena sinar matahari. Warna makeup dan busana bernuansa hangat seperti terracotta, coral, cokelat keemasan, dan oranye bata akan membuat wajah terlihat lebih cerah dan bercahaya.';
+    } else if (tone == 'cool') {
+      return 'Kulit Anda memiliki rona dasar merah muda (pink), kemerahan, atau kebiruan. Umumnya pembuluh darah di pergelangan tangan tampak biru atau keunguan dan kulit cenderung mudah memerah saat terpapar sinar matahari. Pilihan makeup dan busana bernuansa dingin seperti berry, mauve, rose pink, plum, dan biru safir akan menonjolkan kesegaran alami wajah Anda.';
+    } else {
+      return 'Kulit Anda memiliki keseimbangan harmonis antara rona hangat (kuning/emas) dan rona dingin (merah muda/biru). Pembuluh darah di pergelangan tangan sering kali tampak perpaduan biru kehijauan. Anda sangat fleksibel dalam memadukan hampir semua spektrum warna makeup maupun busana, terutama nuansa dusty rose, nude, jade, dan taupe.';
+    }
+  }
+
   Map<String, dynamic> _getColorPaletteGuide() {
     final tone = widget.detectedUndertone.toLowerCase();
     if (tone == 'warm') {
       return {
-        'jewelry': 'Emas Kuning (Gold) & Brass',
+        'jewelry': 'Emas Kuning (Gold), Rose Gold & Brass',
         'jewelryIcon': Icons.wb_sunny_rounded,
         'jewelryColor': const Color(0xFFD4AF37),
         'bestColors': [
@@ -192,12 +388,16 @@ class _ResultScreenState extends State<ResultScreen> {
           {'name': 'Mustard', 'color': const Color(0xFFFFDB58)},
           {'name': 'Olive Green', 'color': const Color(0xFF808000)},
           {'name': 'Warm Peach', 'color': const Color(0xFFFFCBA4)},
+          {'name': 'Burnt Orange', 'color': const Color(0xFFCC5500)},
+          {'name': 'Cream Ivory', 'color': const Color(0xFFFFFDD0)},
+          {'name': 'Caramel', 'color': const Color(0xFFC68E17)},
+          {'name': 'Rust Red', 'color': const Color(0xFF8B3103)},
         ],
-        'avoid': 'Biru Es (Icy Blue) dan Pink Fuchsia Neon.',
+        'avoid': 'Biru Es (Icy Blue), Silver Terang, dan Pink Fuchsia Neon.',
       };
     } else if (tone == 'cool') {
       return {
-        'jewelry': 'Perak (Silver) & Platinum',
+        'jewelry': 'Perak (Silver), White Gold & Platinum',
         'jewelryIcon': Icons.auto_awesome,
         'jewelryColor': const Color(0xFF9E9E9E),
         'bestColors': [
@@ -205,12 +405,16 @@ class _ResultScreenState extends State<ResultScreen> {
           {'name': 'Emerald', 'color': const Color(0xFF50C878)},
           {'name': 'Berry Rose', 'color': const Color(0xFF990F4B)},
           {'name': 'Lavender', 'color': const Color(0xFFB57EDC)},
+          {'name': 'Ruby Red', 'color': const Color(0xFF9B111E)},
+          {'name': 'Icy Pink', 'color': const Color(0xFFF4C2C2)},
+          {'name': 'Deep Plum', 'color': const Color(0xFF673147)},
+          {'name': 'Cool Grey', 'color': const Color(0xFF8C92AC)},
         ],
-        'avoid': 'Oranye Terang dan Kuning Mustard.',
+        'avoid': 'Oranye Terang, Kuning Mustard, dan Emas Kuning Pekat.',
       };
     } else {
       return {
-        'jewelry': 'Rose Gold, Emas Muda & Perak (Bebas)',
+        'jewelry': 'Rose Gold, Emas Muda & Perak (Fleksibel)',
         'jewelryIcon': Icons.diamond_outlined,
         'jewelryColor': const Color(0xFFB76E79),
         'bestColors': [
@@ -218,6 +422,10 @@ class _ResultScreenState extends State<ResultScreen> {
           {'name': 'Jade Green', 'color': const Color(0xFF00A86B)},
           {'name': 'Soft Taupe', 'color': const Color(0xFF8B8589)},
           {'name': 'Teal Lagoon', 'color': const Color(0xFF008080)},
+          {'name': 'Off-White', 'color': const Color(0xFFFAF9F6)},
+          {'name': 'Muted Coral', 'color': const Color(0xFFF88379)},
+          {'name': 'Periwinkle', 'color': const Color(0xFFCCCCFF)},
+          {'name': 'Mocha Nude', 'color': const Color(0xFF967969)},
         ],
         'avoid': 'Warna neon yang terlalu mencolok atau kontras ekstrem.',
       };
@@ -422,7 +630,8 @@ class _ResultScreenState extends State<ResultScreen> {
     final topProducts = _recommendations.take(2).map((e) => "• ${e['brand']} - ${e['product_name']}").join("\n");
 
     final shareText = "✨ *Hasil Analisis ToneMatch* ✨\n\n"
-        "Undertone Kulitku: *$undertoneTitle*\n"
+        "Nama / Label: *$_personLabel*\n"
+        "Undertone Kulit: *$undertoneTitle*\n"
         "💄 *Rekomendasi Produk Terbaik:*\n"
         "${topProducts.isNotEmpty ? topProducts : '- Belum ada produk'}\n\n"
         "Yuk cek undertone wajahmu di aplikasi *ToneMatch*!";
@@ -451,7 +660,23 @@ class _ResultScreenState extends State<ResultScreen> {
                 child: Column(
                   children: [
                     const Text('TONEMATCH BEAUTY CARD', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.5, fontSize: 12, color: Color(0xFF4A2333))),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.8),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        _personLabel,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF4A2333),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     if (userPhotoUrl != null)
                       CircleAvatar(radius: 42, backgroundImage: NetworkImage(userPhotoUrl))
                     else
@@ -522,7 +747,6 @@ class _ResultScreenState extends State<ResultScreen> {
             top: 24,
             left: 24,
             right: 24,
-            // Memastikan padding bawah modal sheet aman dari navigasi sistem perangkat
             bottom: MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom + 24,
           ),
           child: SingleChildScrollView(
@@ -622,6 +846,7 @@ class _ResultScreenState extends State<ResultScreen> {
     String undertoneTitle = widget.detectedUndertone.toUpperCase();
     final userPhotoUrl = widget.imagePath != null ? '$baseUrl/${widget.imagePath}' : null;
     final paletteGuide = _getColorPaletteGuide();
+    final String undertoneDesc = _getUndertoneDescription();
 
     final List<dynamic> bestColors = List<dynamic>.from(paletteGuide['bestColors']);
 
@@ -659,7 +884,6 @@ class _ResultScreenState extends State<ResultScreen> {
                 ),
                 Expanded(
                   child: ListView(
-                    // Padding bawah menyertakan MediaQuery.of(context).padding.bottom agar bebas dari navbar bawah
                     padding: EdgeInsets.fromLTRB(24, 8, 24, MediaQuery.of(context).padding.bottom + 40),
                     children: [
                       ClipRRect(
@@ -675,9 +899,72 @@ class _ResultScreenState extends State<ResultScreen> {
                             ),
                             child: Column(
                               children: [
+                                // Badge Labeling / Penamaan Orang (Klik untuk mengubah nama, otomatis pakai default jika tidak diubah)
+                                GestureDetector(
+                                  onTap: _showEditPersonLabelDialog,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.8),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: const Color(0xFFE91E63).withOpacity(0.45),
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.person_outline_rounded,
+                                          size: 16,
+                                          color: Color(0xFFE91E63),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            _personLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF4A2333),
+                                            ),
+                                          ),
+                                        ),
+                                        if (!_isCustomLabeled) ...[
+                                          const SizedBox(width: 5),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFFCE4EC),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: const Text(
+                                              'Default',
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFFE91E63),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(width: 6),
+                                        const Icon(
+                                          Icons.edit_rounded,
+                                          size: 14,
+                                          color: Color(0xFF7A5C61),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
                                 if (userPhotoUrl != null) ...[
                                   Container(
-                                    width: 80, height: 80,
+                                    width: 84, height: 84,
                                     decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFFE91E63), width: 2.5)),
                                     child: ClipOval(
                                       child: Image.network(userPhotoUrl, fit: BoxFit.cover, errorBuilder: (c, e, s) => const Icon(Icons.person, size: 40, color: Color(0xFFE91E63))),
@@ -688,14 +975,24 @@ class _ResultScreenState extends State<ResultScreen> {
                                   const Icon(Icons.auto_awesome, size: 40, color: Color(0xFFE91E63)),
                                   const SizedBox(height: 10),
                                 ],
-                                const Text('Undertone Anda Terdeteksi:', style: TextStyle(color: Color(0xFF7A5C61), fontSize: 14)),
+                                Text(
+                                  'Undertone $_personLabel Terdeteksi:',
+                                  style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 14),
+                                ),
                                 const SizedBox(height: 4),
                                 Text(undertoneTitle, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Color(0xFF4A2333))),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Kulit Anda memiliki rona $undertoneTitle. Gunakan panduan palet warna dan cermin AR di bawah ini untuk mencoba makeup secara real-time.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 13, height: 1.4),
+                                const SizedBox(height: 12),
+                                Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.55),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Text(
+                                    undertoneDesc,
+                                    textAlign: TextAlign.justify,
+                                    style: const TextStyle(color: Color(0xFF4A2333), fontSize: 12.5, height: 1.5),
+                                  ),
                                 ),
                               ],
                             ),
@@ -741,22 +1038,38 @@ class _ResultScreenState extends State<ResultScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
-                              children: const [
-                                Icon(Icons.palette_outlined, color: Color(0xFFE91E63), size: 20),
-                                SizedBox(width: 8),
-                                Text('Panduan Personal Color & Gaya', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                              children: [
+                                const Icon(Icons.palette_outlined, color: Color(0xFFE91E63), size: 20),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Panduan Personal Color & Outfit (${bestColors.length} Warna)',
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+                                  ),
+                                ),
                               ],
                             ),
                             const SizedBox(height: 14),
                             const Text('Palet Warna Pakaian Terbaik:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF7A5C61))),
-                            const SizedBox(height: 10),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
-                              children: bestColors.map((swatch) {
+                            const SizedBox(height: 12),
+                            GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 4,
+                                crossAxisSpacing: 8,
+                                mainAxisSpacing: 12,
+                                childAspectRatio: 0.85,
+                              ),
+                              itemCount: bestColors.length,
+                              itemBuilder: (context, index) {
+                                final swatch = bestColors[index];
                                 return Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Container(
-                                      width: 42, height: 42,
+                                      width: 42,
+                                      height: 42,
                                       decoration: BoxDecoration(
                                         color: swatch['color'] as Color,
                                         shape: BoxShape.circle,
@@ -764,11 +1077,17 @@ class _ResultScreenState extends State<ResultScreen> {
                                         boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
                                       ),
                                     ),
-                                    const SizedBox(height: 6),
-                                    Text(swatch['name'].toString(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF4A2333))),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      swatch['name'].toString(),
+                                      textAlign: TextAlign.center,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF4A2333)),
+                                    ),
                                   ],
                                 );
-                              }).toList(),
+                              },
                             ),
                             const Divider(height: 24),
                             Row(
