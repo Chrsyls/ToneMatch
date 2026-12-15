@@ -37,7 +37,6 @@ def hash_password(password: str) -> str:
 
 
 def normalize_media_url(path_val: str | None) -> str | None:
-    """Pastikan path relatif dari uploads diawali '/' agar Flutter memuatnya dari server."""
     if not path_val:
         return None
     clean = str(path_val).strip()
@@ -75,6 +74,12 @@ class ScrapeRequest(BaseModel):
     brand: str
 
 
+def _ensure_column(cursor, table_name: str, column_name: str, column_def: str):
+    cursor.execute(f"SHOW COLUMNS FROM {table_name} LIKE '{column_name}'")
+    if not cursor.fetchone():
+        cursor.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def}")
+
+
 def init_db():
     try:
         conn = get_db_connection()
@@ -90,13 +95,8 @@ def init_db():
         except Exception as e:
             print(f"History column notice: {e}")
 
-        cursor.execute("SHOW COLUMNS FROM users LIKE 'avatar_url'")
-        if not cursor.fetchone():
-            cursor.execute("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(255)")
-
-        cursor.execute("SHOW COLUMNS FROM users LIKE 'password'")
-        if not cursor.fetchone():
-            cursor.execute("ALTER TABLE users ADD COLUMN password VARCHAR(255)")
+        _ensure_column(cursor, "users", "avatar_url", "VARCHAR(255)")
+        _ensure_column(cursor, "users", "password", "VARCHAR(255)")
 
         default_pw = hash_password("admin123")
         cursor.execute("SELECT uid FROM users WHERE email = 'test@tonematch.app'")
@@ -131,10 +131,7 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-
-        cursor.execute("SHOW COLUMNS FROM makeup_products LIKE 'image_url'")
-        if not cursor.fetchone():
-            cursor.execute("ALTER TABLE makeup_products ADD COLUMN image_url TEXT")
+        _ensure_column(cursor, "makeup_products", "image_url", "TEXT")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS favorite_products (
@@ -165,9 +162,14 @@ def init_db():
             )
         """)
 
-        cursor.execute("SHOW COLUMNS FROM community_posts LIKE 'comments_json'")
-        if not cursor.fetchone():
-            cursor.execute("ALTER TABLE community_posts ADD COLUMN comments_json LONGTEXT")
+        # Pastikan semua kolom community_posts ada meski tabel sudah dibuat versi lama
+        _ensure_column(cursor, "community_posts", "items_json", "LONGTEXT")
+        _ensure_column(cursor, "community_posts", "opacity", "FLOAT DEFAULT 0.80")
+        _ensure_column(cursor, "community_posts", "image_url", "TEXT")
+        _ensure_column(cursor, "community_posts", "likes_count", "INT DEFAULT 0")
+        _ensure_column(cursor, "community_posts", "liked_by_json", "LONGTEXT")
+        _ensure_column(cursor, "community_posts", "saved_by_json", "LONGTEXT")
+        _ensure_column(cursor, "community_posts", "comments_json", "LONGTEXT")
 
         conn.commit()
         cursor.close()
@@ -272,10 +274,8 @@ async def login_user(req: LoginRequest):
         email_clean = req.email.strip().lower()
         hashed_pw = hash_password(req.password.strip())
 
-        cursor.execute("SHOW COLUMNS FROM users LIKE 'password'")
-        if not cursor.fetchone():
-            cursor.execute("ALTER TABLE users ADD COLUMN password VARCHAR(255)")
-            conn.commit()
+        _ensure_column(cursor, "users", "password", "VARCHAR(255)")
+        conn.commit()
 
         if email_clean == "test@tonematch.app" and req.password.strip() == "admin123":
             cursor.execute("SELECT uid, name, email, role, avatar_url FROM users WHERE email = %s", (email_clean,))
@@ -1031,7 +1031,6 @@ def update_user_profile(
             cursor.execute("INSERT INTO users (uid, email, name, role, avatar_url) VALUES (%s, %s, %s, %s, %s)", (user_id, new_email, new_name, new_role, avatar_path))
         else:
             cursor.execute("UPDATE users SET name = %s, email = %s, role = %s, avatar_url = %s WHERE uid = %s", (new_name, new_email, new_role, avatar_path, user_id))
-            # Sinkronkan nama penulis pada postingan community miliknya
             cursor.execute("UPDATE community_posts SET author_name = %s WHERE user_uid = %s", (new_name, user_id))
 
         conn.commit()
@@ -1064,7 +1063,6 @@ def _format_community_post_row(row: dict, user_uid: str | None = None, user_avat
     items = _parse_json_list(row.get("items_json"))
     comments = _parse_json_list(row.get("comments_json"))
 
-    # Sinkronkan foto profil pada tiap item komentar juga
     if user_avatars:
         for cmt in comments:
             if isinstance(cmt, dict):
@@ -1119,32 +1117,27 @@ def get_community_posts(
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # Ambil peta seluruh avatar_url user dari tabel users untuk sinkronisasi real-time
+        # Query terpisah menghindari error collation mismatch antara users dan community_posts
         cursor.execute("SELECT uid, avatar_url FROM users")
         user_avatars = {
-            u["uid"]: normalize_media_url(u.get("avatar_url"))
+            str(u["uid"]): normalize_media_url(u.get("avatar_url"))
             for u in cursor.fetchall()
             if u.get("avatar_url")
         }
 
-        query = """
-            SELECT cp.*, u.avatar_url AS author_avatar_url
-            FROM community_posts cp
-            LEFT JOIN users u ON cp.user_uid = u.uid
-            WHERE 1=1
-        """
+        query = "SELECT * FROM community_posts WHERE 1=1"
         params = []
 
         if post_type and post_type.strip().lower() not in ["", "all", "semua"]:
-            query += " AND LOWER(cp.post_type) = %s"
+            query += " AND LOWER(post_type) = %s"
             params.append(post_type.strip().lower())
 
         if undertone and undertone.strip().lower() not in ["", "all", "semua"]:
             tone_upper = undertone.strip().upper()
-            query += " AND (UPPER(cp.undertone) = %s OR UPPER(cp.undertone) LIKE '%%ALL%%' OR UPPER(cp.undertone) LIKE '%%FREE%%')"
+            query += " AND (UPPER(undertone) = %s OR UPPER(undertone) LIKE '%%ALL%%' OR UPPER(undertone) LIKE '%%FREE%%')"
             params.append(tone_upper)
 
-        query += " ORDER BY cp.created_at DESC"
+        query += " ORDER BY created_at DESC"
         cursor.execute(query, tuple(params))
         rows = cursor.fetchall()
 
@@ -1159,6 +1152,7 @@ def get_community_posts(
         conn.close()
         return {"success": True, "data": results}
     except Exception as e:
+        print(f"Error get_community_posts: {e}")
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
 
@@ -1170,17 +1164,12 @@ def get_community_post_detail(post_id: str, user_uid: str | None = None):
 
         cursor.execute("SELECT uid, avatar_url FROM users")
         user_avatars = {
-            u["uid"]: normalize_media_url(u.get("avatar_url"))
+            str(u["uid"]): normalize_media_url(u.get("avatar_url"))
             for u in cursor.fetchall()
             if u.get("avatar_url")
         }
 
-        cursor.execute("""
-            SELECT cp.*, u.avatar_url AS author_avatar_url
-            FROM community_posts cp
-            LEFT JOIN users u ON cp.user_uid = u.uid
-            WHERE cp.post_id = %s
-        """, (post_id,))
+        cursor.execute("SELECT * FROM community_posts WHERE post_id = %s", (post_id,))
         row = cursor.fetchone()
         cursor.close()
         conn.close()
@@ -1211,15 +1200,21 @@ async def create_community_post(request: Request):
         opacity = float(data.get("opacity") or 0.80)
 
         image_url = normalize_media_url(data.get("image_url"))
-        image_base64 = data.get("image_base64")
+        image_base64 = (
+            data.get("image_base64")
+            or data.get("snapshot_base64")
+            or data.get("photo_base64")
+            or data.get("image")
+        )
         if image_base64 and isinstance(image_base64, str) and image_base64.strip() != "":
             try:
                 b64_clean = image_base64.split(",")[-1].strip()
                 img_bytes = base64.b64decode(b64_clean)
+                # Kompres ke JPEG optimal agar loading cepat
+                img_pil = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+                img_pil.thumbnail((960, 960))
                 disk_path = f"uploads/community/{post_id}.jpg"
-                with open(disk_path, "wb") as f:
-                    f.write(img_bytes)
-                # Simpan dengan awalan '/' agar URL valid di Flutter
+                img_pil.save(disk_path, format="JPEG", quality=85, optimize=True)
                 image_url = f"/{disk_path}"
             except Exception as img_err:
                 print(f"Community image decode notice: {img_err}")
@@ -1227,7 +1222,10 @@ async def create_community_post(request: Request):
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # Ambil avatar_url user dari tabel users
+        # Pastikan kolom-kolom tabel ada sebelum INSERT
+        _ensure_column(cursor, "community_posts", "saved_by_json", "LONGTEXT")
+        _ensure_column(cursor, "community_posts", "comments_json", "LONGTEXT")
+
         cursor.execute("SELECT avatar_url FROM users WHERE uid = %s", (user_uid,))
         u_row = cursor.fetchone()
         author_avatar_url = normalize_media_url(u_row.get("avatar_url")) if u_row else None
@@ -1280,6 +1278,7 @@ async def create_community_post(request: Request):
             }
         }
     except Exception as e:
+        print(f"Error create_community_post: {e}")
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
 
@@ -1377,7 +1376,6 @@ async def add_community_comment(post_id: str, request: Request):
             conn.close()
             return JSONResponse(status_code=404, content={"success": False, "error": "Postingan tidak ditemukan"})
 
-        # Ambil avatar_url pengomentar dari tabel users
         cursor.execute("SELECT avatar_url FROM users WHERE uid = %s", (user_uid,))
         u_row = cursor.fetchone()
         author_avatar_url = normalize_media_url(u_row.get("avatar_url")) if u_row else None
