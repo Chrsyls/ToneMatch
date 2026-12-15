@@ -15,7 +15,8 @@ class CommunityScreen extends StatefulWidget {
   State<CommunityScreen> createState() => _CommunityScreenState();
 }
 
-class _CommunityScreenState extends State<CommunityScreen> {
+class _CommunityScreenState extends State<CommunityScreen>
+    with WidgetsBindingObserver {
   final String baseUrl = 'http://10.4.89.111:8000';
 
   String _currentUid = 'usr_dummy_01';
@@ -23,10 +24,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
   String _currentUserPhoto = '';
 
   bool _isLoading = true;
+  String? _errorMessage;
   List<JsonMap> _posts = [];
   Set<String> _savedPostIds = {};
 
-  /// Cache foto profil per user_uid agar seluruh post & komentar user langsung tersinkron
   final Map<String, String> _userPhotoCache = {};
 
   String _selectedTypeFilter = 'all'; // 'all', 'report_card', 'preset', 'saved'
@@ -52,11 +53,29 @@ class _CommunityScreenState extends State<CommunityScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initAndFetch();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Auto-refresh setiap kali tab Community kembali aktif setelah membuat post baru
+    if (!_isLoading) {
+      _fetchPosts(silent: true);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _fetchPosts(silent: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
   }
@@ -71,7 +90,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         prefs.getString('full_name') ??
         'User ToneMatch';
 
-    // Cek seluruh kemungkinan key foto profil yang tersimpan di SharedPreferences
     final candidatePrefKeys = [
       'profile_photo_base64',
       'user_photo_base64',
@@ -102,9 +120,23 @@ class _CommunityScreenState extends State<CommunityScreen> {
         (prefs.getStringList('saved_community_posts_$_currentUid') ?? [])
             .toSet();
 
-    // Sinkronkan profil user saat ini dari backend
-    await _syncUserProfile(_currentUid, saveToPrefs: true, prefs: prefs);
+    // Muat cache feed terakhir lebih dulu agar tampilan langsung terisi
+    final cachedFeed = prefs.getString('cached_community_posts');
+    if (cachedFeed != null && cachedFeed.isNotEmpty) {
+      try {
+        final decoded = json.decode(cachedFeed);
+        if (decoded is List && mounted) {
+          setState(() {
+            _posts = decoded
+                .whereType()
+                .map((e) => JsonMap.from(e))
+                .toList();
+          });
+        }
+      } catch (_) {}
+    }
 
+    await _syncUserProfile(_currentUid, saveToPrefs: true, prefs: prefs);
     await _fetchPosts();
   }
 
@@ -117,34 +149,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final endpoints = [
       '$baseUrl/api/v1/users/$uid',
       '$baseUrl/api/v1/profile/$uid',
-      '$baseUrl/api/v1/user/$uid',
     ];
 
     for (final ep in endpoints) {
       try {
         final res =
-            await http.get(Uri.parse(ep)).timeout(const Duration(seconds: 4));
+            await http.get(Uri.parse(ep)).timeout(const Duration(seconds: 5));
         if (res.statusCode == 200) {
           final decoded = json.decode(res.body);
           final data = decoded is Map
-              ? (decoded['data'] is Map
-                  ? decoded['data'] as Map
-                  : (decoded['user'] is Map
-                      ? decoded['user'] as Map
-                      : decoded))
+              ? (decoded['data'] is Map ? decoded['data'] as Map : decoded)
               : null;
 
           if (data != null) {
             final map = JsonMap.from(data);
             final String photo = _findFirstImageValue(map, const [
+              'avatar_url',
               'photo_base64',
               'profile_photo_base64',
               'avatar_base64',
               'user_photo_base64',
-              'profile_image_base64',
               'photo_url',
               'profile_photo_url',
-              'avatar_url',
               'photo',
               'avatar',
               'profile_photo',
@@ -168,12 +194,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
-  Future<void> _fetchPosts() async {
-    if (mounted) setState(() => _isLoading = true);
+  Future<void> _fetchPosts({bool silent = false}) async {
+    if (mounted && !silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
     try {
       final queryParams = <String, String>{
         'user_uid': _currentUid,
-        'include_images': 'true',
         if (_selectedTypeFilter != 'all' && _selectedTypeFilter != 'saved')
           'post_type': _selectedTypeFilter,
         if (_selectedToneFilter != 'all') 'undertone': _selectedToneFilter,
@@ -181,7 +211,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final uri = Uri.parse('$baseUrl/api/v1/community/posts')
           .replace(queryParameters: queryParams);
 
-      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      final res = await http.get(uri).timeout(const Duration(seconds: 15));
       if (res.statusCode == 200) {
         final decoded = json.decode(res.body);
         if (decoded['success'] == true && decoded['data'] is List) {
@@ -196,27 +226,53 @@ class _CommunityScreenState extends State<CommunityScreen> {
             return map;
           }).toList();
 
+          if (_selectedTypeFilter == 'all' && _selectedToneFilter == 'all') {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('cached_community_posts', json.encode(list));
+          }
+
           if (mounted) {
             setState(() {
               _posts = list;
               _isLoading = false;
+              _errorMessage = null;
             });
           }
 
-          // Hydrate foto report card & foto profil kreator jika belum ada di payload list
           _hydrateMissingPostMedia(list);
           return;
+        } else {
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _errorMessage =
+                  (decoded['error'] ?? 'Gagal memuat feed komunitas').toString();
+            });
+          }
+          return;
         }
+      } else {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _errorMessage = 'Server error (${res.statusCode}) saat memuat feed';
+          });
+        }
+        return;
       }
     } catch (e) {
       debugPrint('Error fetch community posts: $e');
-    }
-    if (mounted) {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          if (_posts.isEmpty) {
+            _errorMessage = 'Koneksi ke server terputus. Tarik ke bawah untuk memuat ulang.';
+          }
+        });
+      }
     }
   }
 
-  /// Mengambil foto report card (dari detail post / riwayat try-on) dan foto profil kreator secara background
   Future<void> _hydrateMissingPostMedia(List<JsonMap> posts) async {
     final Set<String> uidsToSync = {};
     final Set<String> historyUidsToCheck = {};
@@ -227,8 +283,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final String postId = (post['post_id'] ?? post['id'] ?? '').toString();
       final String postType = (post['post_type'] ?? '').toString();
 
-      // Cek apakah foto profil pembuat post sudah ada
       final String existingAuthorPhoto = _findFirstImageValue(post, const [
+        'author_avatar_url',
+        'author_photo_url',
         'author_photo_base64',
         'author_photo',
         'user_photo_base64',
@@ -236,7 +293,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         'profile_photo_base64',
         'profile_photo',
         'avatar_base64',
-        'author_photo_url',
         'profile_photo_url',
         'avatar_url',
       ]);
@@ -246,7 +302,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
         uidsToSync.add(ownerUid);
       }
 
-      // Cek apakah foto report card sudah ada
       if (postType == 'report_card') {
         final String existingReportImg = _extractReportImageString(post);
         if (existingReportImg.isEmpty) {
@@ -264,8 +319,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       await _syncUserProfile(uid);
     }
 
-    // Fallback: jika endpoint post tidak mengembalikan foto report card,
-    // cocokkan dengan riwayat Try-On milik pembuat post berdasarkan judul/waktu
     for (final uid in historyUidsToCheck) {
       await _hydrateReportFromUserHistory(uid, posts);
     }
@@ -283,7 +336,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           final img = _extractReportImageString(JsonMap.from(data));
           if (img.isNotEmpty && mounted) {
             setState(() {
-              post['image_base64'] = img;
+              post['image_url'] = img;
             });
           }
         }
@@ -307,10 +360,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
               : []);
       if (rawList.isEmpty) return;
 
-      final historyItems = rawList
-          .whereType()
-          .map((e) => JsonMap.from(e))
-          .toList();
+      final historyItems =
+          rawList.whereType().map((e) => JsonMap.from(e)).toList();
 
       bool updatedAny = false;
       for (final post in posts) {
@@ -325,8 +376,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
         JsonMap? matchedHistory;
         for (final h in historyItems) {
-          final String hId =
-              (h['history_id'] ?? h['id'] ?? '').toString();
+          final String hId = (h['history_id'] ?? h['id'] ?? '').toString();
           final String hTitle = (h['title'] ?? h['look_name'] ?? '')
               .toString()
               .trim()
@@ -348,7 +398,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
         if (matchedHistory != null) {
           final String foundImg = _extractReportImageString(matchedHistory);
           if (foundImg.isNotEmpty) {
-            post['image_base64'] = foundImg;
+            post['image_url'] = foundImg;
             updatedAny = true;
           }
         }
@@ -360,9 +410,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
     } catch (_) {}
   }
 
-  /// Mencari string gambar (Base64/URL/file path) dari root map maupun sub-map bersarang
   String _extractReportImageString(JsonMap map) {
     const keys = [
+      'image_url',
       'image_base64',
       'snapshot_base64',
       'photo_base64',
@@ -374,7 +424,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       'snapshot',
       'photo',
       'result_image',
-      'image_url',
       'snapshot_url',
       'photo_url',
       'result_image_url',
@@ -383,7 +432,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final direct = _findFirstImageValue(map, keys);
     if (direct.isNotEmpty) return direct;
 
-    // Cek nested map (misal post['report_card']['image_base64'] atau post['metadata']['image_base64'])
     for (final nestedKey in [
       'report_card',
       'report',
@@ -412,7 +460,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return '';
   }
 
-  /// Merender gambar fleksibel dari Base64, URL HTTP/HTTPS, atau file lokal
   Widget? _buildFlexibleImageWidget(
     String rawSource, {
     BoxFit fit = BoxFit.cover,
@@ -432,11 +479,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
       );
     }
 
-    if (str.startsWith('/uploads/') ||
+    if (str.startsWith('uploads/') ||
+        str.startsWith('/uploads/') ||
         str.startsWith('/static/') ||
         str.startsWith('/media/')) {
+      final normalized = str.startsWith('/') ? str : '/$str';
       return Image.network(
-        '$baseUrl$str',
+        '$baseUrl$normalized',
         fit: fit,
         width: width,
         height: height,
@@ -462,7 +511,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       final int commaIdx = str.indexOf(',');
       String cleanB64 = commaIdx != -1 ? str.substring(commaIdx + 1) : str;
       cleanB64 = cleanB64.replaceAll(RegExp(r'\s+'), '');
-      // Tambahkan padding '=' jika panjang tidak kelipatan 4
       final int mod = cleanB64.length % 4;
       if (mod > 0) {
         cleanB64 += '=' * (4 - mod);
@@ -490,10 +538,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
     if (str.startsWith('http://') || str.startsWith('https://')) {
       return NetworkImage(str);
     }
-    if (str.startsWith('/uploads/') ||
+    if (str.startsWith('uploads/') ||
+        str.startsWith('/uploads/') ||
         str.startsWith('/static/') ||
         str.startsWith('/media/')) {
-      return NetworkImage('$baseUrl$str');
+      final normalized = str.startsWith('/') ? str : '/$str';
+      return NetworkImage('$baseUrl$normalized');
     }
     if (str.startsWith('/') || str.startsWith('file://')) {
       final file = File(str.replaceFirst('file://', ''));
@@ -521,6 +571,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final String initial = name.isNotEmpty ? name[0].toUpperCase() : 'U';
 
     String photoRaw = _findFirstImageValue(sourceMap, const [
+      'author_avatar_url',
+      'author_photo_url',
       'author_photo_base64',
       'author_photo',
       'user_photo_base64',
@@ -528,7 +580,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
       'profile_photo_base64',
       'profile_photo',
       'avatar_base64',
-      'author_photo_url',
       'profile_photo_url',
       'avatar_url',
       'photo_base64',
@@ -748,7 +799,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           initialOpacity: opacity,
         ),
       ),
-    );
+    ).then((_) => _fetchPosts());
   }
 
   void _openCommentsSheet(JsonMap post) {
@@ -783,7 +834,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 'user_uid': _currentUid,
                 'author_name': _currentUserName,
                 if (_currentUserPhoto.isNotEmpty)
-                  'author_photo_base64': _currentUserPhoto,
+                  'author_photo_url': _currentUserPhoto,
                 'text': text,
                 'created_at': nowIso,
               };
@@ -813,8 +864,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
                         body: jsonEncode({
                           'user_uid': _currentUid,
                           'author_name': _currentUserName,
-                          if (_currentUserPhoto.isNotEmpty)
-                            'author_photo_base64': _currentUserPhoto,
                           'text': text,
                           'created_at': nowIso,
                         }),
@@ -1310,7 +1359,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
               child: RefreshIndicator(
                 color: const Color(0xFFE91E63),
                 onRefresh: _fetchPosts,
-                child: _isLoading
+                child: _isLoading && visiblePosts.isEmpty
                     ? const Center(
                         child: CircularProgressIndicator(
                             color: Color(0xFFE91E63)),
@@ -1322,13 +1371,39 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                 height:
                                     MediaQuery.of(context).size.height * 0.38,
                                 child: Center(
-                                  child: Text(
-                                    _selectedTypeFilter == 'saved'
-                                        ? 'Belum ada postingan yang Anda simpan.'
-                                        : 'Belum ada postingan untuk filter ini.',
-                                    style: const TextStyle(
-                                      color: Color(0xFF5D3642),
-                                      fontWeight: FontWeight.w600,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 32),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _errorMessage ??
+                                              (_selectedTypeFilter == 'saved'
+                                                  ? 'Belum ada postingan yang Anda simpan.'
+                                                  : 'Belum ada postingan untuk filter ini.'),
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            color: Color(0xFF5D3642),
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        TextButton.icon(
+                                          onPressed: _fetchPosts,
+                                          icon: const Icon(
+                                            Icons.refresh_rounded,
+                                            color: Color(0xFFE91E63),
+                                          ),
+                                          label: const Text(
+                                            'Muat Ulang Feed',
+                                            style: TextStyle(
+                                              color: Color(0xFFE91E63),
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
