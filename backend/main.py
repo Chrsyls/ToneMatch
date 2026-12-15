@@ -15,10 +15,16 @@ import requests
 
 app = FastAPI()
 
-os.makedirs("uploads", exist_ok=True)
-os.makedirs("uploads/community", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+COMMUNITY_UPLOADS_DIR = os.path.join(UPLOADS_DIR, "community")
 
+os.makedirs(UPLOADS_DIR, exist_ok=True)
+os.makedirs(COMMUNITY_UPLOADS_DIR, exist_ok=True)
+
+app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
+
+PUBLIC_BASE_URL = "http://10.4.89.111:8000"
 VLM_PREDICT_URL = "https://api.tonematch.web.id/predict"
 VLM_HEALTH_URL = "https://api.tonematch.web.id/health"
 
@@ -36,7 +42,11 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
 
-def normalize_media_url(path_val: str | None) -> str | None:
+def normalize_relative_media_path(path_val: str | None) -> str | None:
+    """
+    Menghasilkan path relatif bersih tanpa awalan '/' (contoh: 'uploads/123_face.jpg')
+    agar aman digabung baik dengan '$baseUrl/$path' maupun Uri.parse di Flutter.
+    """
     if not path_val:
         return None
     clean = str(path_val).strip()
@@ -44,11 +54,22 @@ def normalize_media_url(path_val: str | None) -> str | None:
         return None
     if clean.startswith("http://") or clean.startswith("https://") or clean.startswith("data:"):
         return clean
-    if clean.startswith("uploads/"):
-        return f"/{clean}"
-    if clean.startswith("/"):
-        return clean
-    return f"/uploads/{clean}"
+
+    # Hilangkan semua '/' berlebih di depan
+    clean = clean.lstrip("/")
+    if not clean.startswith("uploads/"):
+        clean = f"uploads/{clean}"
+    return clean
+
+
+def build_full_media_url(path_val: str | None, request: Request | None = None) -> str | None:
+    rel = normalize_relative_media_path(path_val)
+    if not rel:
+        return None
+    if rel.startswith("http://") or rel.startswith("https://") or rel.startswith("data:"):
+        return rel
+    base = str(request.base_url).rstrip("/") if request else PUBLIC_BASE_URL
+    return f"{base}/{rel}"
 
 
 class RegisterRequest(BaseModel):
@@ -162,7 +183,6 @@ def init_db():
             )
         """)
 
-        # Pastikan semua kolom community_posts ada meski tabel sudah dibuat versi lama
         _ensure_column(cursor, "community_posts", "items_json", "LONGTEXT")
         _ensure_column(cursor, "community_posts", "opacity", "FLOAT DEFAULT 0.80")
         _ensure_column(cursor, "community_posts", "image_url", "TEXT")
@@ -170,6 +190,11 @@ def init_db():
         _ensure_column(cursor, "community_posts", "liked_by_json", "LONGTEXT")
         _ensure_column(cursor, "community_posts", "saved_by_json", "LONGTEXT")
         _ensure_column(cursor, "community_posts", "comments_json", "LONGTEXT")
+
+        # Normalisasi path media lama di database agar konsisten tanpa leading slash berlebih
+        cursor.execute("UPDATE classification_histories SET image_url = TRIM(LEADING '/' FROM image_url) WHERE image_url LIKE '/uploads/%'")
+        cursor.execute("UPDATE community_posts SET image_url = TRIM(LEADING '/' FROM image_url) WHERE image_url LIKE '/uploads/%'")
+        cursor.execute("UPDATE users SET avatar_url = TRIM(LEADING '/' FROM avatar_url) WHERE avatar_url LIKE '/uploads/%'")
 
         conn.commit()
         cursor.close()
@@ -266,7 +291,7 @@ async def register_user(req: RegisterRequest):
 
 
 @app.post("/api/v1/auth/login")
-async def login_user(req: LoginRequest):
+async def login_user(req: LoginRequest, request: Request):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
@@ -300,7 +325,8 @@ async def login_user(req: LoginRequest):
                 conn.commit()
                 admin_user['role'] = 'super_admin'
 
-            admin_user['avatar_url'] = normalize_media_url(admin_user.get('avatar_url'))
+            admin_user['avatar_url'] = normalize_relative_media_path(admin_user.get('avatar_url'))
+            admin_user['full_avatar_url'] = build_full_media_url(admin_user.get('avatar_url'), request)
             cursor.close()
             conn.close()
             return {"success": True, "message": f"Selamat datang Super Admin, {admin_user['name']}!", "data": admin_user}
@@ -323,7 +349,8 @@ async def login_user(req: LoginRequest):
             conn.commit()
 
         user.pop("password", None)
-        user['avatar_url'] = normalize_media_url(user.get('avatar_url'))
+        user['avatar_url'] = normalize_relative_media_path(user.get('avatar_url'))
+        user['full_avatar_url'] = build_full_media_url(user.get('avatar_url'), request)
         cursor.close()
         conn.close()
         return {"success": True, "message": f"Selamat datang kembali, {user['name']}!", "data": user}
@@ -706,15 +733,19 @@ async def fetch_products(req: ScrapeRequest):
 # =====================================================================
 @app.post("/api/v1/analyze/undertone")
 async def analyze_undertone(
+    request: Request,
     image: UploadFile = File(...),
     user_id: str = Form("usr_dummy_01"),
     detected_undertone: str | None = Form(None)
 ):
     try:
-        file_name = f"{int(time.time())}_{image.filename}"
-        file_path = f"uploads/{file_name}"
+        safe_name = os.path.basename(image.filename or "face.jpg").replace(" ", "_")
+        file_name = f"{int(time.time() * 1000)}_{safe_name}"
+        disk_path = os.path.join(UPLOADS_DIR, file_name)
+        rel_path = f"uploads/{file_name}"
+
         file_bytes = await image.read()
-        with open(file_path, "wb") as buffer:
+        with open(disk_path, "wb") as buffer:
             buffer.write(file_bytes)
 
         final_undertone = detected_undertone.strip().lower() if detected_undertone else None
@@ -723,7 +754,7 @@ async def analyze_undertone(
             try:
                 vlm_res = requests.post(
                     VLM_PREDICT_URL,
-                    files={"file": (image.filename or "face.jpg", file_bytes, image.content_type or "image/jpeg")},
+                    files={"file": (safe_name, file_bytes, image.content_type or "image/jpeg")},
                     timeout=25
                 )
                 if vlm_res.status_code == 200:
@@ -746,21 +777,24 @@ async def analyze_undertone(
             )
             conn.commit()
 
-        history_id = f"hist_{int(time.time())}"
+        history_id = f"hist_{int(time.time() * 1000)}"
         cursor.execute(
             "INSERT INTO classification_histories (history_id, user_id, image_url, detected_undertone, confidence_score) VALUES (%s, %s, %s, %s, %s)",
-            (history_id, user_id, file_path, final_undertone, 0.96)
+            (history_id, user_id, rel_path, final_undertone, 0.96)
         )
         conn.commit()
         cursor.close()
         conn.close()
+
+        full_url = build_full_media_url(rel_path, request)
         return {
             "success": True,
             "message": f"Terdeteksi Undertone: {final_undertone.upper()}",
             "data": {
                 "history_id": history_id,
                 "undertone": final_undertone,
-                "image_url": normalize_media_url(file_path)
+                "image_url": rel_path,
+                "full_image_url": full_url,
             }
         }
     except Exception as e:
@@ -879,16 +913,21 @@ def delete_product(product_id: int):
 
 
 @app.get("/api/v1/history/{user_id}")
-def get_history(user_id: str):
+def get_history(user_id: str, request: Request):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT history_id, detected_undertone, confidence_score, created_at, image_url FROM classification_histories WHERE user_id = %s ORDER BY created_at DESC", (user_id,))
+        cursor.execute(
+            "SELECT history_id, detected_undertone, confidence_score, created_at, image_url FROM classification_histories WHERE user_id = %s ORDER BY created_at DESC",
+            (user_id,)
+        )
         histories = cursor.fetchall()
         for item in histories:
             if isinstance(item['created_at'], datetime):
                 item['created_at'] = item['created_at'].isoformat()
-            item['image_url'] = normalize_media_url(item.get('image_url'))
+            rel = normalize_relative_media_path(item.get('image_url'))
+            item['image_url'] = rel
+            item['full_image_url'] = build_full_media_url(rel, request)
         cursor.close()
         conn.close()
         return {"success": True, "data": histories}
@@ -904,9 +943,11 @@ def delete_history(history_id: str):
         cursor.execute("SELECT image_url FROM classification_histories WHERE history_id = %s", (history_id,))
         row = cursor.fetchone()
         if row and row[0]:
-            disk_path = row[0].lstrip("/")
-            if os.path.exists(disk_path):
-                os.remove(disk_path)
+            rel = normalize_relative_media_path(row[0])
+            if rel and rel.startswith("uploads/"):
+                disk_path = os.path.join(BASE_DIR, rel)
+                if os.path.exists(disk_path):
+                    os.remove(disk_path)
         cursor.execute("DELETE FROM classification_histories WHERE history_id = %s", (history_id,))
         conn.commit()
         cursor.close()
@@ -982,7 +1023,7 @@ def delete_favorite(favorite_id: str):
 
 
 @app.get("/api/v1/users/{user_id}")
-def get_user_profile(user_id: str):
+def get_user_profile(user_id: str, request: Request):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
@@ -994,7 +1035,9 @@ def get_user_profile(user_id: str):
             cursor.execute("SELECT uid, email, name, role, avatar_url FROM users WHERE uid = %s", (user_id,))
             user = cursor.fetchone()
         if user:
-            user['avatar_url'] = normalize_media_url(user.get('avatar_url'))
+            rel = normalize_relative_media_path(user.get('avatar_url'))
+            user['avatar_url'] = rel
+            user['full_avatar_url'] = build_full_media_url(rel, request)
         cursor.close()
         conn.close()
         return {"success": True, "data": user}
@@ -1004,24 +1047,30 @@ def get_user_profile(user_id: str):
 
 @app.put("/api/v1/users/{user_id}")
 def update_user_profile(
-    user_id: str, name: str = Form(None), email: str = Form(None), role: str = Form(None),
-    remove_avatar: str = Form("false"), avatar: UploadFile | None = File(None)
+    request: Request,
+    user_id: str,
+    name: str = Form(None),
+    email: str = Form(None),
+    role: str = Form(None),
+    remove_avatar: str = Form("false"),
+    avatar: UploadFile | None = File(None)
 ):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT * FROM users WHERE uid = %s", (user_id,))
         user = cursor.fetchone()
-        avatar_path = user.get('avatar_url') if user else None
+        avatar_path = normalize_relative_media_path(user.get('avatar_url')) if user else None
 
         if remove_avatar == "true":
             avatar_path = None
         elif avatar and avatar.filename:
-            file_name = f"avatar_{user_id}_{int(time.time())}_{avatar.filename}"
-            disk_path = f"uploads/{file_name}"
+            safe_avatar = os.path.basename(avatar.filename).replace(" ", "_")
+            file_name = f"avatar_{user_id}_{int(time.time())}_{safe_avatar}"
+            disk_path = os.path.join(UPLOADS_DIR, file_name)
             with open(disk_path, "wb") as buffer:
                 buffer.write(avatar.file.read())
-            avatar_path = f"/uploads/{file_name}"
+            avatar_path = f"uploads/{file_name}"
 
         new_name = name if name is not None and name.strip() != "" else ("Alvito Aryo" if not user else user['name'])
         new_email = email if email is not None and email.strip() != "" else ("test@tonematch.app" if not user else user['email'])
@@ -1036,8 +1085,14 @@ def update_user_profile(
         conn.commit()
         cursor.close()
         conn.close()
-        normalized_avatar = normalize_media_url(avatar_path)
-        return {"success": True, "message": "Profil diperbarui!", "avatar_url": normalized_avatar, "role": new_role}
+        full_avatar = build_full_media_url(avatar_path, request)
+        return {
+            "success": True,
+            "message": "Profil diperbarui!",
+            "avatar_url": avatar_path,
+            "full_avatar_url": full_avatar,
+            "role": new_role
+        }
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
@@ -1057,7 +1112,12 @@ def _parse_json_list(raw_val):
         return []
 
 
-def _format_community_post_row(row: dict, user_uid: str | None = None, user_avatars: dict | None = None) -> dict:
+def _format_community_post_row(
+    row: dict,
+    user_uid: str | None = None,
+    user_avatars: dict | None = None,
+    request: Request | None = None
+) -> dict:
     liked_by = _parse_json_list(row.get("liked_by_json"))
     saved_by = _parse_json_list(row.get("saved_by_json"))
     items = _parse_json_list(row.get("items_json"))
@@ -1081,22 +1141,23 @@ def _format_community_post_row(row: dict, user_uid: str | None = None, user_avat
 
     owner_uid = row.get("user_uid", "")
     raw_avatar = row.get("author_avatar_url") or (user_avatars.get(owner_uid) if user_avatars else None)
-    author_avatar_url = normalize_media_url(raw_avatar)
-    report_image_url = normalize_media_url(row.get("image_url"))
+    author_avatar_rel = normalize_relative_media_path(raw_avatar)
+    report_image_rel = normalize_relative_media_path(row.get("image_url"))
 
     return {
         "post_id": row["post_id"],
         "user_uid": owner_uid,
         "author_name": row.get("author_name") or "Pengguna ToneMatch",
-        "author_avatar_url": author_avatar_url,
-        "author_photo_url": author_avatar_url,
+        "author_avatar_url": author_avatar_rel,
+        "author_photo_url": author_avatar_rel,
         "post_type": row["post_type"],
         "undertone": row["undertone"],
         "title": row["title"],
         "description": row["description"] or "",
         "items": items,
         "opacity": float(row["opacity"]) if row.get("opacity") is not None else 0.80,
-        "image_url": report_image_url,
+        "image_url": report_image_rel,
+        "full_image_url": build_full_media_url(report_image_rel, request),
         "likes_count": int(row.get("likes_count") or len(liked_by)),
         "is_liked": is_liked,
         "is_saved": is_saved,
@@ -1108,6 +1169,7 @@ def _format_community_post_row(row: dict, user_uid: str | None = None, user_avat
 
 @app.get("/api/v1/community/posts")
 def get_community_posts(
+    request: Request,
     post_type: str | None = None,
     undertone: str | None = None,
     user_uid: str | None = None,
@@ -1117,10 +1179,9 @@ def get_community_posts(
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # Query terpisah menghindari error collation mismatch antara users dan community_posts
         cursor.execute("SELECT uid, avatar_url FROM users")
         user_avatars = {
-            str(u["uid"]): normalize_media_url(u.get("avatar_url"))
+            str(u["uid"]): normalize_relative_media_path(u.get("avatar_url"))
             for u in cursor.fetchall()
             if u.get("avatar_url")
         }
@@ -1143,7 +1204,9 @@ def get_community_posts(
 
         results = []
         for row in rows:
-            formatted = _format_community_post_row(row, user_uid=user_uid, user_avatars=user_avatars)
+            formatted = _format_community_post_row(
+                row, user_uid=user_uid, user_avatars=user_avatars, request=request
+            )
             if saved_only and not formatted["is_saved"]:
                 continue
             results.append(formatted)
@@ -1157,14 +1220,14 @@ def get_community_posts(
 
 
 @app.get("/api/v1/community/posts/{post_id}")
-def get_community_post_detail(post_id: str, user_uid: str | None = None):
+def get_community_post_detail(post_id: str, request: Request, user_uid: str | None = None):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
         cursor.execute("SELECT uid, avatar_url FROM users")
         user_avatars = {
-            str(u["uid"]): normalize_media_url(u.get("avatar_url"))
+            str(u["uid"]): normalize_relative_media_path(u.get("avatar_url"))
             for u in cursor.fetchall()
             if u.get("avatar_url")
         }
@@ -1179,7 +1242,9 @@ def get_community_post_detail(post_id: str, user_uid: str | None = None):
 
         return {
             "success": True,
-            "data": _format_community_post_row(row, user_uid=user_uid, user_avatars=user_avatars)
+            "data": _format_community_post_row(
+                row, user_uid=user_uid, user_avatars=user_avatars, request=request
+            )
         }
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
@@ -1199,7 +1264,7 @@ async def create_community_post(request: Request):
         items = data.get("items") if isinstance(data.get("items"), list) else []
         opacity = float(data.get("opacity") or 0.80)
 
-        image_url = normalize_media_url(data.get("image_url"))
+        image_rel = normalize_relative_media_path(data.get("image_url"))
         image_base64 = (
             data.get("image_base64")
             or data.get("snapshot_base64")
@@ -1210,25 +1275,23 @@ async def create_community_post(request: Request):
             try:
                 b64_clean = image_base64.split(",")[-1].strip()
                 img_bytes = base64.b64decode(b64_clean)
-                # Kompres ke JPEG optimal agar loading cepat
                 img_pil = Image.open(io.BytesIO(img_bytes)).convert("RGB")
                 img_pil.thumbnail((960, 960))
-                disk_path = f"uploads/community/{post_id}.jpg"
+                disk_path = os.path.join(COMMUNITY_UPLOADS_DIR, f"{post_id}.jpg")
                 img_pil.save(disk_path, format="JPEG", quality=85, optimize=True)
-                image_url = f"/{disk_path}"
+                image_rel = f"uploads/community/{post_id}.jpg"
             except Exception as img_err:
                 print(f"Community image decode notice: {img_err}")
 
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
 
-        # Pastikan kolom-kolom tabel ada sebelum INSERT
         _ensure_column(cursor, "community_posts", "saved_by_json", "LONGTEXT")
         _ensure_column(cursor, "community_posts", "comments_json", "LONGTEXT")
 
         cursor.execute("SELECT avatar_url FROM users WHERE uid = %s", (user_uid,))
         u_row = cursor.fetchone()
-        author_avatar_url = normalize_media_url(u_row.get("avatar_url")) if u_row else None
+        author_avatar_rel = normalize_relative_media_path(u_row.get("avatar_url")) if u_row else None
 
         cursor.execute(
             """
@@ -1246,7 +1309,7 @@ async def create_community_post(request: Request):
                 description,
                 json.dumps(items),
                 opacity,
-                image_url,
+                image_rel,
             )
         )
         conn.commit()
@@ -1260,15 +1323,16 @@ async def create_community_post(request: Request):
                 "post_id": post_id,
                 "user_uid": user_uid,
                 "author_name": author_name,
-                "author_avatar_url": author_avatar_url,
-                "author_photo_url": author_avatar_url,
+                "author_avatar_url": author_avatar_rel,
+                "author_photo_url": author_avatar_rel,
                 "post_type": post_type,
                 "undertone": undertone,
                 "title": title,
                 "description": description,
                 "items": items,
                 "opacity": opacity,
-                "image_url": image_url,
+                "image_url": image_rel,
+                "full_image_url": build_full_media_url(image_rel, request),
                 "likes_count": 0,
                 "is_liked": False,
                 "is_saved": False,
@@ -1378,14 +1442,14 @@ async def add_community_comment(post_id: str, request: Request):
 
         cursor.execute("SELECT avatar_url FROM users WHERE uid = %s", (user_uid,))
         u_row = cursor.fetchone()
-        author_avatar_url = normalize_media_url(u_row.get("avatar_url")) if u_row else None
+        author_avatar_rel = normalize_relative_media_path(u_row.get("avatar_url")) if u_row else None
 
         comments = _parse_json_list(row.get("comments_json"))
         comment_obj = {
             "comment_id": f"cmt_{int(time.time() * 1000)}",
             "user_uid": user_uid,
             "author_name": author_name,
-            "author_photo_url": author_avatar_url,
+            "author_photo_url": author_avatar_rel,
             "text": text,
             "created_at": data.get("created_at") or (datetime.utcnow().isoformat() + "Z"),
         }
@@ -1446,12 +1510,14 @@ def delete_community_post(post_id: str, user_uid: str | None = None):
             return JSONResponse(status_code=404, content={"success": False, "error": "Postingan tidak ditemukan"})
 
         if row.get("image_url"):
-            disk_path = str(row["image_url"]).lstrip("/")
-            if os.path.exists(disk_path):
-                try:
-                    os.remove(disk_path)
-                except Exception:
-                    pass
+            rel = normalize_relative_media_path(row["image_url"])
+            if rel and rel.startswith("uploads/"):
+                disk_path = os.path.join(BASE_DIR, rel)
+                if os.path.exists(disk_path):
+                    try:
+                        os.remove(disk_path)
+                    except Exception:
+                        pass
 
         cursor.execute("DELETE FROM community_posts WHERE post_id = %s", (post_id,))
         conn.commit()
@@ -1496,7 +1562,7 @@ def get_admin_stats():
 
 
 @app.get("/api/v1/admin/users")
-def get_all_users():
+def get_all_users(request: Request):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
@@ -1505,7 +1571,9 @@ def get_all_users():
         for u in users:
             if isinstance(u.get('created_at'), datetime):
                 u['created_at'] = u['created_at'].isoformat()
-            u['avatar_url'] = normalize_media_url(u.get('avatar_url'))
+            rel = normalize_relative_media_path(u.get('avatar_url'))
+            u['avatar_url'] = rel
+            u['full_avatar_url'] = build_full_media_url(rel, request)
         cursor.close()
         conn.close()
         return {"success": True, "data": users}
