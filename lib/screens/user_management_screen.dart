@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 
 class UserManagementScreen extends StatefulWidget {
   const UserManagementScreen({super.key});
@@ -33,7 +34,12 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         }
       }
     } catch (e) {
-      // ignore
+      if (mounted) {
+        AppNotifier.error(
+          'Gagal memuat daftar pengguna dari server.',
+          context: context,
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -43,7 +49,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     String? selectedRole = currentRole;
     await showDialog(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Ubah Peran Pengguna'),
           content: DropdownButtonFormField<String>(
@@ -56,11 +62,16 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
             onChanged: (val) => selectedRole = val,
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
             ElevatedButton(
               onPressed: () async {
-                Navigator.pop(context);
-                await _updateUserRoleAPI(uid, selectedRole!);
+                Navigator.pop(dialogContext);
+                if (selectedRole != null) {
+                  await _updateUserRoleAPI(uid, selectedRole!);
+                }
               },
               child: const Text('Simpan'),
             ),
@@ -78,23 +89,60 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         body: json.encode({"role": newRole}),
       );
       if (response.statusCode == 200) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Role berhasil diperbarui')));
+        if (mounted) {
+          AppNotifier.success(
+            'Role pengguna berhasil diperbarui menjadi ${newRole.toUpperCase()}.',
+            title: 'Role Diperbarui',
+            context: context,
+          );
+        }
         _fetchUsers();
+      } else {
+        if (mounted) {
+          AppNotifier.error(
+            'Gagal memperbarui role (Status ${response.statusCode}).',
+            context: context,
+          );
+        }
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      if (mounted) {
+        AppNotifier.error(
+          'Error memperbarui role: $e',
+          context: context,
+        );
+      }
     }
   }
 
   Future<void> _deleteUser(String uid) async {
     try {
-      final response = await http.delete(Uri.parse('$baseUrl/api/v1/admin/users/$uid'));
+      final response =
+          await http.delete(Uri.parse('$baseUrl/api/v1/admin/users/$uid'));
       if (response.statusCode == 200) {
         setState(() => _users.removeWhere((u) => u['uid'] == uid));
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pengguna berhasil dihapus')));
+        if (mounted) {
+          AppNotifier.success(
+            'Pengguna berhasil dihapus dari sistem.',
+            title: 'Pengguna Dihapus',
+            context: context,
+          );
+        }
+      } else {
+        if (mounted) {
+          AppNotifier.error(
+            'Gagal menghapus pengguna (Status ${response.statusCode}).',
+            context: context,
+          );
+        }
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+      if (mounted) {
+        AppNotifier.error(
+          'Error menghapus pengguna: $e',
+          context: context,
+        );
+      }
     }
   }
 
@@ -103,8 +151,11 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: const Text('Kelola Pengguna', style: TextStyle(color: Color(0xFF4A2333), fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.transparent, elevation: 0,
+        title: const Text('Kelola Pengguna',
+            style: TextStyle(
+                color: Color(0xFF4A2333), fontWeight: FontWeight.bold)),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         iconTheme: const IconThemeData(color: Color(0xFF4A2333)),
       ),
       body: Stack(
@@ -114,7 +165,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
             child: Padding(
               padding: const EdgeInsets.all(24.0),
               child: _isLoading
-                  ? const Center(child: CircularProgressIndicator(color: Color(0xFFE91E63)))
+                  ? const Center(
+                      child:
+                          CircularProgressIndicator(color: Color(0xFFE91E63)))
                   : ListView.builder(
                       itemCount: _users.length,
                       itemBuilder: (context, index) {
@@ -129,24 +182,44 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                                 decoration: BoxDecoration(
                                   color: Colors.white.withOpacity(0.5),
                                   borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(color: Colors.white.withOpacity(0.6)),
+                                  border: Border.all(
+                                      color: Colors.white.withOpacity(0.6)),
                                 ),
                                 child: ListTile(
                                   leading: CircleAvatar(
-                                    backgroundColor: const Color(0xFFE91E63).withOpacity(0.2),
-                                    child: const Icon(Icons.person, color: Color(0xFFE91E63)),
+                                    backgroundColor: const Color(0xFFE91E63)
+                                        .withOpacity(0.2),
+                                    child: const Icon(Icons.person,
+                                        color: Color(0xFFE91E63)),
                                   ),
-                                  title: Text(u['name'] ?? 'Tanpa Nama', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
-                                  subtitle: Text('${u['email']}\nRole: ${u['role'].toString().toUpperCase()}', style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 13)),
+                                  title: Text(u['name'] ?? 'Tanpa Nama',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF4A2333))),
+                                  subtitle: Text(
+                                      '${u['email']}\nRole: ${u['role'].toString().toUpperCase()}',
+                                      style: const TextStyle(
+                                          color: Color(0xFF7A5C61),
+                                          fontSize: 13)),
                                   isThreeLine: true,
                                   trailing: PopupMenuButton<String>(
                                     onSelected: (val) {
-                                      if (val == 'role') _changeRole(u['uid'], u['role']);
-                                      if (val == 'delete') _deleteUser(u['uid']);
+                                      if (val == 'role') {
+                                        _changeRole(u['uid'], u['role']);
+                                      }
+                                      if (val == 'delete') {
+                                        _deleteUser(u['uid']);
+                                      }
                                     },
                                     itemBuilder: (context) => [
-                                      const PopupMenuItem(value: 'role', child: Text('Ubah Peran')),
-                                      const PopupMenuItem(value: 'delete', child: Text('Hapus Akun', style: TextStyle(color: Colors.red))),
+                                      const PopupMenuItem(
+                                          value: 'role',
+                                          child: Text('Ubah Peran')),
+                                      const PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Hapus Akun',
+                                              style: TextStyle(
+                                                  color: Colors.red))),
                                     ],
                                   ),
                                 ),

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -90,9 +91,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final email = _emailController.text.trim();
 
     if (name.isEmpty || email.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nama dan Email tidak boleh kosong!'), backgroundColor: Colors.redAccent),
-      );
+      AppNotifier.warning('Nama dan Email tidak boleh kosong!');
       return;
     }
 
@@ -118,9 +117,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         await prefs.setString('user_email', email);
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Profil berhasil diperbarui!'), backgroundColor: Colors.green),
-          );
+          AppNotifier.success('Profil berhasil diperbarui!');
           Navigator.pop(context, {
             'name': name,
             'email': email,
@@ -134,9 +131,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.redAccent),
-        );
+        AppNotifier.error(e.toString().replaceAll('Exception: ', ''));
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -145,7 +140,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasImage = _selectedImage != null || (_serverAvatarUrl != null && !_isAvatarRemoved);
+    final bool hasImage =
+        _selectedImage != null || (_serverAvatarUrl != null && !_isAvatarRemoved);
+    final String cleanServerAvatar =
+        (_serverAvatarUrl ?? '').replaceFirst(RegExp(r'^/+'), '');
 
     return Scaffold(
       body: Stack(
@@ -162,18 +160,23 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         Row(
                           children: [
                             IconButton(
-                              icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF4A2333)),
+                              icon: const Icon(
+                                Icons.arrow_back_ios_new,
+                                color: Color(0xFF4A2333),
+                              ),
                               onPressed: () => Navigator.pop(context),
                             ),
                             const Text(
                               'Edit Profil',
-                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
+                              style: TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF4A2333),
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 28),
-
-                        // Foto Profil & Tombol Kamera / Hapus
                         Center(
                           child: Stack(
                             children: [
@@ -185,16 +188,23 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                   color: Colors.white.withOpacity(0.7),
                                   border: Border.all(color: Colors.white, width: 3),
                                   image: _selectedImage != null
-                                      ? DecorationImage(image: FileImage(_selectedImage!), fit: BoxFit.cover)
+                                      ? DecorationImage(
+                                          image: FileImage(_selectedImage!),
+                                          fit: BoxFit.cover,
+                                        )
                                       : (_serverAvatarUrl != null && !_isAvatarRemoved
                                           ? DecorationImage(
-                                              image: NetworkImage('$baseUrl/$_serverAvatarUrl'),
+                                              image: NetworkImage('$baseUrl/$cleanServerAvatar'),
                                               fit: BoxFit.cover,
                                             )
                                           : null),
                                 ),
                                 child: !hasImage
-                                    ? const Icon(Icons.person, size: 60, color: Color(0xFFE91E63))
+                                    ? const Icon(
+                                        Icons.person,
+                                        size: 60,
+                                        color: Color(0xFFE91E63),
+                                      )
                                     : null,
                               ),
                               if (hasImage)
@@ -210,7 +220,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                         shape: BoxShape.circle,
                                         border: Border.all(color: Colors.white, width: 2),
                                       ),
-                                      child: const Icon(Icons.delete_outline, size: 18, color: Colors.white),
+                                      child: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -226,7 +240,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       shape: BoxShape.circle,
                                       border: Border.all(color: Colors.white, width: 2),
                                     ),
-                                    child: const Icon(Icons.camera_alt, size: 18, color: Colors.white),
+                                    child: const Icon(
+                                      Icons.camera_alt,
+                                      size: 18,
+                                      color: Colors.white,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -234,8 +252,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           ),
                         ),
                         const SizedBox(height: 32),
-
-                        // Form Nama & Email
                         ClipRRect(
                           borderRadius: BorderRadius.circular(24),
                           child: BackdropFilter(
@@ -245,20 +261,29 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                               decoration: BoxDecoration(
                                 color: Colors.white.withOpacity(0.45),
                                 borderRadius: BorderRadius.circular(24),
-                                border: Border.all(color: Colors.white.withOpacity(0.7), width: 1.5),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.7),
+                                  width: 1.5,
+                                ),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const Text(
                                     'Nama Lengkap',
-                                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7A5C61)),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF7A5C61),
+                                    ),
                                   ),
                                   const SizedBox(height: 8),
                                   TextField(
                                     controller: _nameController,
                                     decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.person_outline, color: Color(0xFFE91E63)),
+                                      prefixIcon: const Icon(
+                                        Icons.person_outline,
+                                        color: Color(0xFFE91E63),
+                                      ),
                                       filled: true,
                                       fillColor: Colors.white.withOpacity(0.8),
                                       border: OutlineInputBorder(
@@ -270,14 +295,20 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                   const SizedBox(height: 20),
                                   const Text(
                                     'Email',
-                                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7A5C61)),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF7A5C61),
+                                    ),
                                   ),
                                   const SizedBox(height: 8),
                                   TextField(
                                     controller: _emailController,
                                     keyboardType: TextInputType.emailAddress,
                                     decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.email_outlined, color: Color(0xFFE91E63)),
+                                      prefixIcon: const Icon(
+                                        Icons.email_outlined,
+                                        color: Color(0xFFE91E63),
+                                      ),
                                       filled: true,
                                       fillColor: Colors.white.withOpacity(0.8),
                                       border: OutlineInputBorder(
@@ -292,24 +323,31 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           ),
                         ),
                         const SizedBox(height: 28),
-
-                        // Tombol Simpan Perubahan
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFFE91E63),
                             minimumSize: const Size(double.infinity, 54),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
                           onPressed: _isSaving ? null : _saveProfile,
                           child: _isSaving
                               ? const SizedBox(
                                   height: 22,
                                   width: 22,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2.5,
+                                  ),
                                 )
                               : const Text(
                                   'Simpan Perubahan',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
                                 ),
                         ),
                       ],

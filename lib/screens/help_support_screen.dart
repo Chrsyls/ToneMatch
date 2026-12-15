@@ -3,12 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 
 typedef TutorialItem = Map<String, dynamic>;
 typedef FaqItem = Map<String, String>;
 
 class HelpSupportScreen extends StatefulWidget {
-  final int initialTabIndex; // 0: Tutorial, 1: FAQ, 2: Support
+  final int initialTabIndex;
 
   const HelpSupportScreen({
     super.key,
@@ -26,7 +27,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
   String _faqQuery = '';
   String _selectedFaqCategory = 'Semua';
 
-  // Form Support
   final _supportFormKey = GlobalKey<FormState>();
   final TextEditingController _subjectCtrl = TextEditingController();
   final TextEditingController _messageCtrl = TextEditingController();
@@ -225,12 +225,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
 
   void _copySupportEmailFallback() {
     Clipboard.setData(const ClipboardData(text: 'support@tonematch.web.id'));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: _darkPlum,
-        content: Text('Alamat email support@tonematch.web.id disalin ke clipboard.'),
-      ),
-    );
+    AppNotifier.info('Alamat email support@tonematch.web.id disalin ke clipboard.');
   }
 
   Future<void> _launchSupportWhatsApp() async {
@@ -241,11 +236,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tidak dapat membuka WhatsApp pada perangkat ini.')),
-        );
-      }
+      AppNotifier.warning('Tidak dapat membuka WhatsApp pada perangkat ini.');
     }
   }
 
@@ -270,8 +261,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: Row(
-          children: const [
+        title: const Row(
+          children: [
             Icon(Icons.check_circle_rounded, color: Colors.green, size: 26),
             SizedBox(width: 10),
             Expanded(
@@ -314,9 +305,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                   GestureDetector(
                     onTap: () {
                       Clipboard.setData(ClipboardData(text: ticketId));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Kode tiket disalin!')),
-                      );
+                      AppNotifier.success('Kode tiket disalin!');
                     },
                     child: const Icon(Icons.copy_rounded, size: 17, color: _darkPlum),
                   ),
@@ -383,8 +372,11 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                               border: Border.all(color: Colors.white.withOpacity(0.6)),
                             ),
                             child: IconButton(
-                              icon: const Icon(Icons.arrow_back_ios_new_rounded,
-                                  color: _darkPlum, size: 19),
+                              icon: const Icon(
+                                Icons.arrow_back_ios_new_rounded,
+                                color: _darkPlum,
+                                size: 19,
+                              ),
                               onPressed: () => Navigator.pop(context),
                             ),
                           ),
@@ -413,7 +405,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                     ],
                   ),
                 ),
-
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                   child: ClipRRect(
@@ -450,7 +441,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                     ),
                   ),
                 ),
-
                 Expanded(
                   child: TabBarView(
                     controller: _tabController,
@@ -469,9 +459,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
     );
   }
 
-  // ===========================================================================
-  // TAB 1: TUTORIAL PENGGUNAAN APLIKASI
-  // ===========================================================================
   Widget _buildTutorialTab() {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 28),
@@ -631,8 +618,11 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.lightbulb_outline_rounded,
-                            size: 17, color: Color(0xFFF57F17)),
+                        const Icon(
+                          Icons.lightbulb_outline_rounded,
+                          size: 17,
+                          color: Color(0xFFF57F17),
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -657,9 +647,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
     );
   }
 
-  // ===========================================================================
-  // TAB 2: FAQ
-  // ===========================================================================
   Widget _buildFaqTab() {
     final categories = [
       'Semua',
@@ -784,7 +771,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                               backgroundColor: _primaryPink,
                               foregroundColor: Colors.white,
                               shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                             ),
                             onPressed: () => _tabController.animateTo(2),
                             child: const Text('Buka Support'),
@@ -817,8 +805,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
                               children: [
                                 Container(
                                   margin: const EdgeInsets.only(bottom: 6),
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                   decoration: BoxDecoration(
                                     color: _primaryPink.withOpacity(0.12),
                                     borderRadius: BorderRadius.circular(8),
@@ -865,9 +852,6 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
     );
   }
 
-  // ===========================================================================
-  // TAB 3: SUPPORT & BANTUAN
-  // ===========================================================================
   Widget _buildSupportTab() {
     final issueCategories = [
       'Kendala Kamera / AR Try-On',
@@ -1056,8 +1040,8 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
           padding: const EdgeInsets.all(14),
           borderRadius: 16,
           opacity: 0.45,
-          child: Row(
-            children: const [
+          child: const Row(
+            children: [
               Icon(Icons.info_outline_rounded, color: _primaryPink, size: 20),
               SizedBox(width: 10),
               Expanded(

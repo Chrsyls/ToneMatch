@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -72,7 +73,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     ]);
   }
 
-  Future<void> _checkAllServers() async {
+  Future<void> _checkAllServers({bool showToast = false}) async {
     if (_isCheckingServers) return;
     setState(() => _isCheckingServers = true);
     await Future.wait([
@@ -82,10 +83,24 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     ]);
     if (mounted) {
       setState(() => _isCheckingServers = false);
+      if (showToast) {
+        final allOnline = _vlmOnline && _tryOnOnline && _backendOnline;
+        if (allOnline) {
+          AppNotifier.success(
+            'Seluruh infrastruktur server dalam kondisi Online.',
+            title: 'Status Server Normal',
+          );
+        } else {
+          AppNotifier.warning(
+            'Beberapa server terdeteksi Offline atau mengalami timeout.',
+            title: 'Peringatan Infrastruktur',
+          );
+        }
+      }
     }
   }
 
-  Future<void> _pingSingleServer(String type) async {
+  Future<void> _pingSingleServer(String type, {bool showToast = false}) async {
     setState(() {
       if (type == 'vlm') _vlmLoading = true;
       if (type == 'tryon') _tryOnLoading = true;
@@ -95,6 +110,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     final String targetUrl = type == 'vlm'
         ? vlmServerUrl
         : (type == 'tryon' ? tryOnServerUrl : '$backendBaseUrl/api/v1/products');
+
+    final String serverLabel = type == 'vlm'
+        ? 'Server VLM AI'
+        : (type == 'tryon' ? 'Server Virtual Try-On' : 'Server Backend API');
 
     final stopwatch = Stopwatch()..start();
     bool isUp = false;
@@ -126,6 +145,20 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
         _backendLoading = false;
       }
     });
+
+    if (showToast) {
+      if (isUp) {
+        AppNotifier.success(
+          '$serverLabel merespons dalam ${stopwatch.elapsedMilliseconds} ms.',
+          title: 'Server Online',
+        );
+      } else {
+        AppNotifier.error(
+          '$serverLabel tidak dapat dijangkau (Timeout/Offline).',
+          title: 'Server Offline',
+        );
+      }
+    }
   }
 
   int _extractInt(Map<String, dynamic> map, List<String> keys) {
@@ -166,7 +199,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     return 0;
   }
 
-  /// Sinkronisasi seluruh data: Users, Riwayat Analisis/Scan Wajah, Produk, dan Community Posts
   Future<void> _syncAllDashboardData() async {
     setState(() => _isLoadingData = true);
     final headers = {
@@ -180,7 +212,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     int syncedCommunity = 0;
     List<JsonMap> loadedUsers = [];
 
-    // 1. Cek endpoint statistik admin global terlebih dahulu
     final List<String> statsEndpoints = [
       '$backendBaseUrl/api/v1/admin/stats',
       '$backendBaseUrl/api/v1/admin/dashboard',
@@ -237,7 +268,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       } catch (_) {}
     }
 
-    // 2. Sinkronisasi daftar akun pengguna
     if (loadedUsers.isEmpty) {
       final List<String> usersEndpoints = [
         '$backendBaseUrl/api/v1/admin/users',
@@ -273,9 +303,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       syncedUsers = loadedUsers.length;
     }
 
-    // 3. Sinkronisasi Riwayat Analisis & Scan Wajah (Global + Per User)
     if (syncedScans == 0) {
-      // Coba endpoint global tanpa filter user_uid dulu agar terbaca semua user
       final List<String> globalScanEndpoints = [
         '$backendBaseUrl/api/v1/admin/analyses',
         '$backendBaseUrl/api/v1/admin/scans',
@@ -305,7 +333,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       }
     }
 
-    // Jika endpoint global butuh query ?user_uid=..., jumlahkan dari seluruh akun terdaftar
     if (syncedScans == 0 && loadedUsers.isNotEmpty) {
       int sumAcrossUsers = 0;
       for (final u in loadedUsers) {
@@ -340,7 +367,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       }
     }
 
-    // Fallback terakhir untuk Scan Wajah: cek cache lokal SharedPreferences (riwayat analisis lokal)
     if (syncedScans == 0) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -361,7 +387,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       } catch (_) {}
     }
 
-    // 4. Sinkronisasi Total Produk
     if (syncedProducts == 0) {
       try {
         final prodRes = await http
@@ -374,7 +399,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       } catch (_) {}
     }
 
-    // 5. Sinkronisasi Fitur Baru: Total Postingan Community & Preset
     if (syncedCommunity == 0) {
       try {
         final commRes = await http
@@ -419,21 +443,22 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
           user['role'] = newRole;
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Role ${user['name']} diubah menjadi $newRole'),
-              backgroundColor: Colors.green,
-            ),
+          AppNotifier.success(
+            'Role ${user['name']} berhasil diubah menjadi ${newRole.toUpperCase()}.',
+            title: 'Role Diperbarui',
+          );
+        }
+      } else {
+        if (mounted) {
+          AppNotifier.error(
+            'Server menolak perubahan role (Status ${res.statusCode}).',
           );
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal mengubah role: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
+        AppNotifier.error(
+          'Gagal mengubah role: $e',
         );
       }
     }
@@ -483,21 +508,22 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
             _totalUsers = _users.length;
           });
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Akun pengguna berhasil dihapus'),
-                backgroundColor: Colors.green,
-              ),
+            AppNotifier.success(
+              'Akun ${user['name'] ?? user['email']} berhasil dihapus permanen.',
+              title: 'Akun Dihapus',
+            );
+          }
+        } else {
+          if (mounted) {
+            AppNotifier.error(
+              'Gagal menghapus akun (Status ${res.statusCode}).',
             );
           }
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Gagal menghapus akun: $e'),
-              backgroundColor: Colors.redAccent,
-            ),
+          AppNotifier.error(
+            'Gagal menghapus akun: $e',
           );
         }
       }
@@ -585,6 +611,12 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                         _checkAllServers(),
                         _syncAllDashboardData(),
                       ]);
+                      if (mounted) {
+                        AppNotifier.info(
+                          'Data dashboard dan status server berhasil disinkronkan.',
+                          title: 'Data Diperbarui',
+                        );
+                      }
                     },
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
@@ -632,7 +664,8 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                   InkWell(
                                     onTap: _isCheckingServers
                                         ? null
-                                        : _checkAllServers,
+                                        : () =>
+                                            _checkAllServers(showToast: true),
                                     borderRadius: BorderRadius.circular(18),
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
@@ -677,7 +710,6 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                 ],
                               ),
                               const SizedBox(height: 14),
-
                               _buildServerStatusTile(
                                 title: 'Server VLM AI\n(Deteksi Undertone)',
                                 url: vlmServerUrl,
@@ -685,10 +717,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                 isOnline: _vlmOnline,
                                 latencyMs: _vlmLatencyMs,
                                 isLoading: _vlmLoading,
-                                onRefreshTap: () => _pingSingleServer('vlm'),
+                                onRefreshTap: () =>
+                                    _pingSingleServer('vlm', showToast: true),
                               ),
                               const SizedBox(height: 10),
-
                               _buildServerStatusTile(
                                 title: 'Server Virtual Try-On\n(AR Engine)',
                                 url: tryOnServerUrl,
@@ -696,10 +728,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                 isOnline: _tryOnOnline,
                                 latencyMs: _tryOnLatencyMs,
                                 isLoading: _tryOnLoading,
-                                onRefreshTap: () => _pingSingleServer('tryon'),
+                                onRefreshTap: () => _pingSingleServer('tryon',
+                                    showToast: true),
                               ),
                               const SizedBox(height: 10),
-
                               _buildServerStatusTile(
                                 title: 'Server Database &\nBackend API',
                                 url: backendBaseUrl,
@@ -707,8 +739,8 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                                 isOnline: _backendOnline,
                                 latencyMs: _backendLatencyMs,
                                 isLoading: _backendLoading,
-                                onRefreshTap: () =>
-                                    _pingSingleServer('backend'),
+                                onRefreshTap: () => _pingSingleServer('backend',
+                                    showToast: true),
                               ),
                             ],
                           ),

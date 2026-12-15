@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 import 'result_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
@@ -20,7 +21,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _currentUid = 'usr_dummy_01';
   final String baseUrl = 'http://10.4.89.111:8000';
 
-  // Map penyimpanan label kustom per history_id
   Map<String, String> _customLabels = {};
 
   @override
@@ -50,7 +50,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   String _getDefaultLabelForIndex(int index) {
-    // Urutan kronologis: item terlama = Person 1, terbaru = Person N
     final int personNumber = _historyData.length - index;
     return 'Person ${personNumber > 0 ? personNumber : index + 1}';
   }
@@ -116,7 +115,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ),
             ],
           ),
-          // SingleChildScrollView mencegah Bottom Overflow saat keyboard muncul
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -168,6 +166,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     });
                     await _saveLabelsToPrefs();
                     if (ctx.mounted) Navigator.pop(ctx);
+                    AppNotifier.info('Label dikembalikan ke $defaultName');
                   },
                   child: Text(
                     'Pakai Default ($defaultName)',
@@ -194,8 +193,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     });
                     await _saveLabelsToPrefs();
                     if (ctx.mounted) Navigator.pop(ctx);
+                    AppNotifier.success(
+                      input.isEmpty
+                          ? 'Label dikembalikan ke default'
+                          : 'Label "$input" berhasil disimpan',
+                    );
                   },
-                  child: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  child: const Text(
+                    'Simpan',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                 ),
               ],
             ),
@@ -241,10 +248,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
           _customLabels.remove(historyId);
         });
         await _saveLabelsToPrefs();
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Riwayat berhasil dihapus')));
+        AppNotifier.success('Riwayat berhasil dihapus');
+      } else {
+        AppNotifier.error('Gagal menghapus riwayat');
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal menghapus: $e')));
+      AppNotifier.error('Gagal menghapus: $e');
     }
   }
 
@@ -255,6 +264,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
     } catch (_) {
       return isoString;
     }
+  }
+
+  String _resolveHistoryImageUrl(Map<String, dynamic> item) {
+    final raw = (item['full_image_url'] ?? item['image_url'] ?? '').toString().trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'null') return '';
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return raw.replaceFirstMapped(RegExp(r'^(https?://[^/]+)/+'), (m) => '${m[1]}/');
+    }
+    final clean = raw.replaceFirst(RegExp(r'^/+'), '');
+    return '$baseUrl/$clean';
   }
 
   @override
@@ -271,7 +290,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   padding: EdgeInsets.all(24.0),
                   child: Text(
                     'Riwayat Analisis',
-                    style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF4A2333),
+                    ),
                   ),
                 ),
                 Expanded(
@@ -284,7 +307,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                 child: Text(
                                   _errorMessage!,
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(color: Color(0xFF7A5C61), fontWeight: FontWeight.bold),
+                                  style: const TextStyle(
+                                    color: Color(0xFF7A5C61),
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                             )
@@ -299,18 +325,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                           color: Colors.white.withOpacity(0.5),
                                           shape: BoxShape.circle,
                                         ),
-                                        child: const Icon(Icons.history_rounded, size: 70, color: Color(0xFFE91E63)),
+                                        child: const Icon(
+                                          Icons.history_rounded,
+                                          size: 70,
+                                          color: Color(0xFFE91E63),
+                                        ),
                                       ),
                                       const SizedBox(height: 24),
                                       const Text(
                                         'Belum Ada Riwayat',
-                                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+                                        style: TextStyle(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF4A2333),
+                                        ),
                                       ),
                                       const SizedBox(height: 8),
                                       const Text(
                                         'Yuk, coba ambil foto dan temukan\nundertone wajahmu sekarang!',
                                         textAlign: TextAlign.center,
-                                        style: TextStyle(color: Color(0xFF7A5C61), fontSize: 15, height: 1.5),
+                                        style: TextStyle(
+                                          color: Color(0xFF7A5C61),
+                                          fontSize: 15,
+                                          height: 1.5,
+                                        ),
                                       ),
                                       const SizedBox(height: 80),
                                     ],
@@ -325,7 +363,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                     final rawUndertone = item['detected_undertone'].toString();
                                     final undertoneDisplay = rawUndertone.toUpperCase();
                                     final date = _formatDate(item['created_at']);
-                                    final imageUrl = item['image_url'] != null ? '$baseUrl/${item['image_url']}' : null;
+                                    final imageUrl = _resolveHistoryImageUrl(item);
                                     final String personLabel = _getEffectiveLabel(item, index);
                                     final bool isCustom = _hasCustomLabel(item);
 
@@ -354,7 +392,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                               decoration: BoxDecoration(
                                                 color: Colors.white.withOpacity(0.45),
                                                 borderRadius: BorderRadius.circular(20),
-                                                border: Border.all(color: Colors.white.withOpacity(0.65), width: 1.5),
+                                                border: Border.all(
+                                                  color: Colors.white.withOpacity(0.65),
+                                                  width: 1.5,
+                                                ),
                                               ),
                                               child: Row(
                                                 children: [
@@ -367,13 +408,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                     ),
                                                     child: ClipRRect(
                                                       borderRadius: BorderRadius.circular(14),
-                                                      child: imageUrl != null
+                                                      child: imageUrl.isNotEmpty
                                                           ? Image.network(
                                                               imageUrl,
                                                               fit: BoxFit.cover,
-                                                              errorBuilder: (c, e, s) => const Icon(Icons.broken_image),
+                                                              errorBuilder: (c, e, s) =>
+                                                                  const Icon(Icons.broken_image),
                                                             )
-                                                          : const Icon(Icons.image_outlined, color: Color(0xFFE91E63)),
+                                                          : const Icon(
+                                                              Icons.image_outlined,
+                                                              color: Color(0xFFE91E63),
+                                                            ),
                                                     ),
                                                   ),
                                                   const SizedBox(width: 14),
@@ -381,21 +426,28 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                     child: Column(
                                                       crossAxisAlignment: CrossAxisAlignment.start,
                                                       children: [
-                                                        // Chip Label Nama Orang (Tap untuk edit label)
                                                         GestureDetector(
-                                                          onTap: () => _showEditHistoryLabelDialog(
-                                                            _historyData[index] as Map<String, dynamic>,
+                                                          onTap: () =>
+                                                              _showEditHistoryLabelDialog(
+                                                            _historyData[index]
+                                                                as Map<String, dynamic>,
                                                             index,
                                                           ),
                                                           child: Container(
-                                                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                                            padding: const EdgeInsets.symmetric(
+                                                              horizontal: 9,
+                                                              vertical: 3,
+                                                            ),
                                                             decoration: BoxDecoration(
                                                               color: isCustom
-                                                                  ? const Color(0xFFE91E63).withOpacity(0.14)
+                                                                  ? const Color(0xFFE91E63)
+                                                                      .withOpacity(0.14)
                                                                   : Colors.white.withOpacity(0.75),
-                                                              borderRadius: BorderRadius.circular(10),
+                                                              borderRadius:
+                                                                  BorderRadius.circular(10),
                                                               border: Border.all(
-                                                                color: const Color(0xFFE91E63).withOpacity(0.35),
+                                                                color: const Color(0xFFE91E63)
+                                                                    .withOpacity(0.35),
                                                               ),
                                                             ),
                                                             child: Row(
@@ -441,13 +493,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                         const SizedBox(height: 2),
                                                         Text(
                                                           date,
-                                                          style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 12.5),
+                                                          style: const TextStyle(
+                                                            color: Color(0xFF7A5C61),
+                                                            fontSize: 12.5,
+                                                          ),
                                                         ),
                                                       ],
                                                     ),
                                                   ),
                                                   IconButton(
-                                                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                                                    icon: const Icon(
+                                                      Icons.delete_outline,
+                                                      color: Colors.redAccent,
+                                                    ),
                                                     onPressed: () => _deleteHistory(historyId),
                                                   ),
                                                 ],

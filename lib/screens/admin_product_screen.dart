@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 
 class AdminProductScreen extends StatefulWidget {
   const AdminProductScreen({super.key});
@@ -55,7 +56,10 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
         return StatefulBuilder(
           builder: (context, setStateDialog) {
             return AlertDialog(
-              title: const Text('Tarik Data Kosmetik', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+              title: const Text(
+                'Tarik Data Kosmetik',
+                style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+              ),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -67,19 +71,19 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                     ),
                     const SizedBox(height: 16),
                     TextField(
-                      controller: brandController, 
+                      controller: brandController,
                       decoration: const InputDecoration(
-                        labelText: 'Nama Brand', 
-                        border: OutlineInputBorder(), 
-                        isDense: true, 
-                        hintText: 'Cth: Wardah'
+                        labelText: 'Nama Brand',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        hintText: 'Cth: Wardah',
                       ),
                     ),
-                    if (isScraping) 
+                    if (isScraping)
                       const Padding(
                         padding: EdgeInsets.only(top: 24.0),
                         child: Center(child: CircularProgressIndicator(color: Color(0xFFE91E63))),
-                      )
+                      ),
                   ],
                 ),
               ),
@@ -90,49 +94,47 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE91E63)),
-                  onPressed: isScraping ? null : () async {
-                    if (brandController.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Nama Brand tidak boleh kosong!'), backgroundColor: Colors.red)
-                      );
-                      return;
-                    }
+                  onPressed: isScraping
+                      ? null
+                      : () async {
+                          if (brandController.text.trim().isEmpty) {
+                            AppNotifier.warning('Nama Brand tidak boleh kosong!');
+                            return;
+                          }
 
-                    setStateDialog(() => isScraping = true);
-                    try {
-                      final response = await http.post(
-                        Uri.parse('$baseUrl/api/v1/admin/products/scrape'),
-                        headers: {'Content-Type': 'application/json'},
-                        body: jsonEncode({
-                          'brand': brandController.text.trim(),
-                        }),
-                      );
+                          setStateDialog(() => isScraping = true);
+                          try {
+                            final response = await http.post(
+                              Uri.parse('$baseUrl/api/v1/admin/products/scrape'),
+                              headers: {'Content-Type': 'application/json'},
+                              body: jsonEncode({
+                                'brand': brandController.text.trim(),
+                              }),
+                            );
 
-                      final data = json.decode(response.body);
-                      if (response.statusCode == 200 && data['success'] == true) {
-                        if (mounted) Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(data['message']), backgroundColor: Colors.green)
-                        );
-                        _fetchProducts(); 
-                      } else {
-                        throw Exception(data['error'] ?? data['message'] ?? 'Gagal memproses data');
-                      }
-                    } catch (e) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red)
-                      );
-                    } finally {
-                      if (mounted && isScraping) {
-                        setStateDialog(() => isScraping = false);
-                      }
-                    }
-                  },
+                            final data = json.decode(response.body);
+                            if (response.statusCode == 200 && data['success'] == true) {
+                              if (mounted) Navigator.pop(context);
+                              AppNotifier.success(data['message'] ?? 'Katalog berhasil ditarik!');
+                              _fetchProducts();
+                            } else {
+                              throw Exception(
+                                data['error'] ?? data['message'] ?? 'Gagal memproses data',
+                              );
+                            }
+                          } catch (e) {
+                            AppNotifier.error(e.toString().replaceAll('Exception: ', ''));
+                          } finally {
+                            if (mounted && isScraping) {
+                              setStateDialog(() => isScraping = false);
+                            }
+                          }
+                        },
                   child: const Text('Tarik Katalog', style: TextStyle(color: Colors.white)),
                 ),
               ],
             );
-          }
+          },
         );
       },
     );
@@ -151,31 +153,74 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (context) {
         return StatefulBuilder(
           builder: (BuildContext context, StateSetter setModalState) {
             return Padding(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(context).viewInsets.bottom,
-                left: 24, right: 24, top: 24,
+                left: 24,
+                right: 24,
+                top: 24,
               ),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(product == null ? 'Tambah Produk Baru' : 'Edit Produk', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                    Text(
+                      product == null ? 'Tambah Produk Baru' : 'Edit Produk',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF4A2333),
+                      ),
+                    ),
                     const SizedBox(height: 16),
-                    TextField(controller: nameController, decoration: const InputDecoration(labelText: 'Nama Produk', border: OutlineInputBorder(), isDense: true)),
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Produk',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                     const SizedBox(height: 12),
-                    TextField(controller: brandController, decoration: const InputDecoration(labelText: 'Brand', border: OutlineInputBorder(), isDense: true)),
+                    TextField(
+                      controller: brandController,
+                      decoration: const InputDecoration(
+                        labelText: 'Brand',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                     const SizedBox(height: 12),
-                    TextField(controller: priceController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Harga (Rp)', border: OutlineInputBorder(), isDense: true)),
+                    TextField(
+                      controller: priceController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Harga (Rp)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                     const SizedBox(height: 12),
-                    TextField(controller: imageController, decoration: const InputDecoration(labelText: 'URL Gambar Produk (Opsional)', border: OutlineInputBorder(), isDense: true)),
+                    TextField(
+                      controller: imageController,
+                      decoration: const InputDecoration(
+                        labelText: 'URL Gambar Produk (Opsional)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
                     const SizedBox(height: 16),
-                    const Text('Target Undertone:', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7A5C61))),
+                    const Text(
+                      'Target Undertone:',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF7A5C61)),
+                    ),
                     DropdownButtonFormField<String>(
                       value: undertone,
                       items: const [
@@ -187,34 +232,67 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                     ),
                     const SizedBox(height: 24),
                     ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE91E63), minimumSize: const Size(double.infinity, 50)),
-                      onPressed: isSaving ? null : () async {
-                        setModalState(() => isSaving = true);
-                        try {
-                          final body = json.encode({
-                            "product_name": nameController.text.trim(),
-                            "brand": brandController.text.trim(),
-                            "price": double.tryParse(priceController.text) ?? 0,
-                            "undertone": undertone,
-                            "image_url": imageController.text.trim(),
-                          });
-                          final url = product == null ? Uri.parse('$baseUrl/api/v1/admin/products') : Uri.parse('$baseUrl/api/v1/admin/products/${product['product_id']}');
-                          final response = await (product == null ? http.post(url, headers: {"Content-Type": "application/json"}, body: body) : http.put(url, headers: {"Content-Type": "application/json"}, body: body));
-                          
-                          if (response.statusCode == 200) {
-                            if (mounted) Navigator.pop(context);
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Produk berhasil disimpan!'), backgroundColor: Colors.green));
-                            _fetchProducts(); 
-                          } else {
-                            final errData = json.decode(response.body);
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal: ${errData['error']}'), backgroundColor: Colors.red));
-                          }
-                        } catch (e) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Koneksi Gagal: $e'), backgroundColor: Colors.red));
-                        } 
-                        setModalState(() => isSaving = false);
-                      },
-                      child: isSaving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Simpan Produk', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFE91E63),
+                        minimumSize: const Size(double.infinity, 50),
+                      ),
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              if (nameController.text.trim().isEmpty ||
+                                  brandController.text.trim().isEmpty) {
+                                AppNotifier.warning('Nama produk dan brand wajib diisi!');
+                                return;
+                              }
+                              setModalState(() => isSaving = true);
+                              try {
+                                final body = json.encode({
+                                  "product_name": nameController.text.trim(),
+                                  "brand": brandController.text.trim(),
+                                  "price": double.tryParse(priceController.text) ?? 0,
+                                  "undertone": undertone,
+                                  "image_url": imageController.text.trim(),
+                                });
+                                final url = product == null
+                                    ? Uri.parse('$baseUrl/api/v1/admin/products')
+                                    : Uri.parse(
+                                        '$baseUrl/api/v1/admin/products/${product['product_id']}',
+                                      );
+                                final response = await (product == null
+                                    ? http.post(
+                                        url,
+                                        headers: {"Content-Type": "application/json"},
+                                        body: body,
+                                      )
+                                    : http.put(
+                                        url,
+                                        headers: {"Content-Type": "application/json"},
+                                        body: body,
+                                      ));
+
+                                if (response.statusCode == 200) {
+                                  if (mounted) Navigator.pop(context);
+                                  AppNotifier.success('Produk berhasil disimpan!');
+                                  _fetchProducts();
+                                } else {
+                                  final errData = json.decode(response.body);
+                                  AppNotifier.error('Gagal: ${errData['error']}');
+                                }
+                              } catch (e) {
+                                AppNotifier.error('Koneksi Gagal: $e');
+                              }
+                              setModalState(() => isSaving = false);
+                            },
+                      child: isSaving
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : const Text(
+                              'Simpan Produk',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
                     ),
                     const SizedBox(height: 24),
                   ],
@@ -228,8 +306,17 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
   }
 
   Future<void> _deleteProduct(String id) async {
-    await http.delete(Uri.parse('$baseUrl/api/v1/admin/products/$id'));
-    _fetchProducts();
+    try {
+      final res = await http.delete(Uri.parse('$baseUrl/api/v1/admin/products/$id'));
+      if (res.statusCode == 200) {
+        AppNotifier.success('Produk berhasil dihapus');
+        _fetchProducts();
+      } else {
+        AppNotifier.error('Gagal menghapus produk');
+      }
+    } catch (e) {
+      AppNotifier.error('Koneksi gagal: $e');
+    }
   }
 
   Color _getUndertoneColor(String undertone) {
@@ -257,7 +344,6 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                   padding: const EdgeInsets.all(24.0),
                   child: Row(
                     children: [
-                      // TOMBOL KELUAR / KEMBALI TANPA LINGKARAN LATAR BELAKANG
                       IconButton(
                         icon: const Icon(Icons.arrow_back, color: Color(0xFF4A2333), size: 26),
                         tooltip: 'Keluar',
@@ -268,8 +354,12 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                       const SizedBox(width: 14),
                       const Expanded(
                         child: Text(
-                          'Manajemen Produk', 
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
+                          'Manajemen Produk',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF4A2333),
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -277,12 +367,20 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.download_for_offline, color: Colors.blueAccent, size: 28),
+                            icon: const Icon(
+                              Icons.download_for_offline,
+                              color: Colors.blueAccent,
+                              size: 28,
+                            ),
                             tooltip: 'Tarik Katalog',
                             onPressed: _showScrapeDialog,
                           ),
                           IconButton(
-                            icon: const Icon(Icons.add_circle, color: Color(0xFFE91E63), size: 32),
+                            icon: const Icon(
+                              Icons.add_circle,
+                              color: Color(0xFFE91E63),
+                              size: 32,
+                            ),
                             tooltip: 'Tambah Produk',
                             onPressed: () => _showAddEditModal(),
                           ),
@@ -292,41 +390,60 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                   ),
                 ),
                 Expanded(
-                  child: _isLoading 
+                  child: _isLoading
                       ? const Center(child: CircularProgressIndicator(color: Color(0xFFE91E63)))
-                      : _products.isEmpty 
-                          ? const Center(child: Text("Belum ada produk tersimpan.", style: TextStyle(color: Colors.black54)))
+                      : _products.isEmpty
+                          ? const Center(
+                              child: Text(
+                                "Belum ada produk tersimpan.",
+                                style: TextStyle(color: Colors.black54),
+                              ),
+                            )
                           : ListView.builder(
                               padding: const EdgeInsets.symmetric(horizontal: 24),
                               itemCount: _products.length,
                               itemBuilder: (context, index) {
                                 final p = _products[index];
                                 final undertoneVal = p['undertone'] ?? 'neutral';
-                                
+
                                 return Card(
                                   margin: const EdgeInsets.only(bottom: 12),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
                                   child: Padding(
                                     padding: const EdgeInsets.all(8.0),
                                     child: ListTile(
                                       leading: ClipRRect(
                                         borderRadius: BorderRadius.circular(8),
-                                        child: p['image_url'] != null && p['image_url'].toString().isNotEmpty
+                                        child: p['image_url'] != null &&
+                                                p['image_url'].toString().isNotEmpty
                                             ? Image.network(
                                                 p['image_url'],
                                                 width: 50,
                                                 height: 50,
                                                 fit: BoxFit.cover,
-                                                errorBuilder: (context, error, stackTrace) => const Icon(Icons.broken_image, size: 40, color: Colors.grey),
+                                                errorBuilder: (context, error, stackTrace) =>
+                                                    const Icon(
+                                                  Icons.broken_image,
+                                                  size: 40,
+                                                  color: Colors.grey,
+                                                ),
                                               )
                                             : Container(
                                                 width: 50,
                                                 height: 50,
                                                 color: Colors.pink.shade50,
-                                                child: const Icon(Icons.face_retouching_natural, color: Color(0xFFE91E63)),
+                                                child: const Icon(
+                                                  Icons.face_retouching_natural,
+                                                  color: Color(0xFFE91E63),
+                                                ),
                                               ),
                                       ),
-                                      title: Text(p['product_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                      title: Text(
+                                        p['product_name'] ?? '',
+                                        style: const TextStyle(fontWeight: FontWeight.bold),
+                                      ),
                                       subtitle: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
@@ -334,15 +451,26 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                                           Text('${p['brand'] ?? '-'} • Rp ${p['price'] ?? 0}'),
                                           const SizedBox(height: 6),
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 2,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: _getUndertoneColor(undertoneVal).withOpacity(0.12),
+                                              color: _getUndertoneColor(undertoneVal)
+                                                  .withOpacity(0.12),
                                               borderRadius: BorderRadius.circular(6),
-                                              border: Border.all(color: _getUndertoneColor(undertoneVal), width: 0.8)
+                                              border: Border.all(
+                                                color: _getUndertoneColor(undertoneVal),
+                                                width: 0.8,
+                                              ),
                                             ),
                                             child: Text(
                                               'Undertone: ${undertoneVal.toUpperCase()}',
-                                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: _getUndertoneColor(undertoneVal)),
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                                color: _getUndertoneColor(undertoneVal),
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -351,8 +479,15 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                                       trailing: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => _showAddEditModal(product: p)),
-                                          IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deleteProduct(p['product_id'].toString())),
+                                          IconButton(
+                                            icon: const Icon(Icons.edit, color: Colors.blue),
+                                            onPressed: () => _showAddEditModal(product: p),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.delete, color: Colors.red),
+                                            onPressed: () =>
+                                                _deleteProduct(p['product_id'].toString()),
+                                          ),
                                         ],
                                       ),
                                     ),

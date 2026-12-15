@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 import 'camera_screen.dart';
 import 'result_screen.dart';
 import 'virtual_try_on_screen.dart';
@@ -98,7 +99,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
       String? savedServerImagePath;
       try {
-        final saveReq = http.MultipartRequest('POST', Uri.parse('$localBaseUrl/api/v1/analyze/undertone'));
+        final saveReq = http.MultipartRequest(
+          'POST',
+          Uri.parse('$localBaseUrl/api/v1/analyze/undertone'),
+        );
         saveReq.fields['user_id'] = currentUid;
         saveReq.fields['detected_undertone'] = predClass;
         saveReq.files.add(await http.MultipartFile.fromPath('image', imageFile.path));
@@ -116,11 +120,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (mounted) {
         setState(() => _isAnalyzing = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('✨ VLM Result: ${predClass.toUpperCase()} (${timeMs}ms)'),
-            backgroundColor: Colors.green.shade700,
-          ),
+        AppNotifier.success(
+          'Undertone terdeteksi: ${predClass.toUpperCase()} (${timeMs}ms)',
+          title: 'Analisis VLM Selesai',
         );
 
         Navigator.push(
@@ -136,12 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _isAnalyzing = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        AppNotifier.error(e.toString().replaceAll('Exception: ', ''));
       }
     }
   }
@@ -243,7 +240,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const SizedBox(height: 40),
-
                         if (_isAnalyzing)
                           ClipRRect(
                             borderRadius: BorderRadius.circular(24),
@@ -256,8 +252,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                   borderRadius: BorderRadius.circular(24),
                                   border: Border.all(color: Colors.white, width: 1.5),
                                 ),
-                                child: Column(
-                                  children: const [
+                                child: const Column(
+                                  children: [
                                     CircularProgressIndicator(color: Color(0xFFE91E63)),
                                     SizedBox(height: 18),
                                     Text(

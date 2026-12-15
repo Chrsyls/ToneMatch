@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import '../utils/app_notifier.dart';
 
 class CameraScreen extends StatefulWidget {
   const CameraScreen({super.key});
@@ -34,12 +35,10 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
     _initFrontCamera();
   }
 
-  // Hanya menginisialisasi kamera depan secara mutlak
   Future<void> _initFrontCamera() async {
     try {
       _cameras ??= await availableCameras();
       if (_cameras != null && _cameras!.isNotEmpty) {
-        // Cari indeks kamera yang mengarah ke depan (front)
         final frontCamera = _cameras!.firstWhere(
           (camera) => camera.lensDirection == CameraLensDirection.front,
           orElse: () => _cameras!.first,
@@ -87,12 +86,9 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
       }
       double avgLuminance = yTotal / (yBytes.length / 20);
 
-      // 1. Validasi Pencahayaan
       bool isLightingGood = avgLuminance > 35 && avgLuminance < 220;
-
       bool isFaceDetected = false;
 
-      // 2. Jalankan deteksi wajah jika pencahayaan memadai
       if (isLightingGood && image.planes.length >= 3) {
         final uBytes = image.planes[1].bytes;
         final vBytes = image.planes[2].bytes;
@@ -127,11 +123,10 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
         }
       }
 
-      // 3. Susun Pesan Status Peringatan
       String status = '';
       if (!isLightingGood) {
-        status = avgLuminance <= 35 
-            ? 'Terlalu Gelap, cari tempat lebih terang.' 
+        status = avgLuminance <= 35
+            ? 'Terlalu Gelap, cari tempat lebih terang.'
             : 'Terlalu Terang, kurangi cahaya/hindari backlight.';
       } else if (!isFaceDetected) {
         status = 'Wajah tidak terdeteksi. Posisikan wajah tepat di dalam bingkai oval.';
@@ -163,12 +158,9 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
 
   Future<void> _takePicture() async {
     if (!_isReady || !_hasFace) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Pastikan pencahayaan cukup dan wajah berada di dalam bingkai oval!'),
-          duration: Duration(milliseconds: 1500),
-          backgroundColor: Colors.orangeAccent,
-        ),
+      AppNotifier.warning(
+        'Pastikan pencahayaan cukup dan wajah berada di dalam bingkai oval!',
+        duration: const Duration(milliseconds: 2000),
       );
       return;
     }
@@ -189,6 +181,7 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
       }
     } catch (e) {
       debugPrint("Gagal mengambil gambar: $e");
+      AppNotifier.error('Gagal mengambil gambar: $e');
       if (mounted) setState(() => _isTakingPicture = false);
     }
   }
@@ -272,7 +265,9 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
                     color: Colors.black.withOpacity(0.65),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: _isReady ? Colors.greenAccent.withOpacity(0.5) : Colors.orangeAccent.withOpacity(0.5),
+                      color: _isReady
+                          ? Colors.greenAccent.withOpacity(0.5)
+                          : Colors.orangeAccent.withOpacity(0.5),
                       width: 1.5,
                     ),
                   ),
@@ -316,7 +311,6 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // Tombol Batal
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   style: TextButton.styleFrom(
@@ -327,11 +321,12 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
                       side: const BorderSide(color: Colors.white54, width: 1.5),
                     ),
                   ),
-                  child: const Text('Batal', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  child: const Text(
+                    'Batal',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
                 ),
                 const SizedBox(width: 40),
-
-                // Tombol Jepret Foto Utama
                 GestureDetector(
                   onTap: _takePicture,
                   child: AnimatedOpacity(
@@ -361,7 +356,10 @@ class _CameraScreenState extends State<CameraScreen> with SingleTickerProviderSt
                           child: _isTakingPicture
                               ? const Padding(
                                   padding: EdgeInsets.all(14.0),
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2.5,
+                                  ),
                                 )
                               : Icon(
                                   _isReady ? Icons.camera_alt : Icons.lock_outline,
@@ -426,14 +424,38 @@ class FaceOverlayPainter extends CustomPainter {
     canvas.drawLine(Offset(marginX, marginY), Offset(marginX + mSize, marginY), markerPaint);
     canvas.drawLine(Offset(marginX, marginY), Offset(marginX, marginY + mSize), markerPaint);
 
-    canvas.drawLine(Offset(size.width - marginX, marginY), Offset(size.width - marginX - mSize, marginY), markerPaint);
-    canvas.drawLine(Offset(size.width - marginX, marginY), Offset(size.width - marginX, marginY + mSize), markerPaint);
+    canvas.drawLine(
+      Offset(size.width - marginX, marginY),
+      Offset(size.width - marginX - mSize, marginY),
+      markerPaint,
+    );
+    canvas.drawLine(
+      Offset(size.width - marginX, marginY),
+      Offset(size.width - marginX, marginY + mSize),
+      markerPaint,
+    );
 
-    canvas.drawLine(Offset(marginX, size.height - marginY - 80), Offset(marginX + mSize, size.height - marginY - 80), markerPaint);
-    canvas.drawLine(Offset(marginX, size.height - marginY - 80), Offset(marginX, size.height - marginY - 80 - mSize), markerPaint);
+    canvas.drawLine(
+      Offset(marginX, size.height - marginY - 80),
+      Offset(marginX + mSize, size.height - marginY - 80),
+      markerPaint,
+    );
+    canvas.drawLine(
+      Offset(marginX, size.height - marginY - 80),
+      Offset(marginX, size.height - marginY - 80 - mSize),
+      markerPaint,
+    );
 
-    canvas.drawLine(Offset(size.width - marginX, size.height - marginY - 80), Offset(size.width - marginX - mSize, size.height - marginY - 80), markerPaint);
-    canvas.drawLine(Offset(size.width - marginX, size.height - marginY - 80), Offset(size.width - marginX, size.height - marginY - 80 - mSize), markerPaint);
+    canvas.drawLine(
+      Offset(size.width - marginX, size.height - marginY - 80),
+      Offset(size.width - marginX - mSize, size.height - marginY - 80),
+      markerPaint,
+    );
+    canvas.drawLine(
+      Offset(size.width - marginX, size.height - marginY - 80),
+      Offset(size.width - marginX, size.height - marginY - 80 - mSize),
+      markerPaint,
+    );
   }
 
   @override

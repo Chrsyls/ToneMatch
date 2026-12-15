@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 import 'main_navigation.dart';
 import 'profile_screen.dart';
 
@@ -38,12 +39,7 @@ class _AuthScreenState extends State<AuthScreen> {
     final password = _passwordController.text.trim();
 
     if (email.isEmpty || password.isEmpty || (!_isLogin && name.isEmpty)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Harap lengkapi semua kolom!'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+      AppNotifier.warning('Harap lengkapi semua kolom!');
       return;
     }
 
@@ -76,12 +72,7 @@ class _AuthScreenState extends State<AuthScreen> {
         ProfileScreenState.resetCache();
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(data['message']),
-              backgroundColor: Colors.green,
-            ),
-          );
+          AppNotifier.success(data['message'] ?? 'Autentikasi berhasil!');
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(builder: (context) => const MainNavigation()),
@@ -89,22 +80,12 @@ class _AuthScreenState extends State<AuthScreen> {
         }
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(data['error'] ?? 'Autentikasi gagal'),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
+          AppNotifier.error(data['error'] ?? 'Autentikasi gagal');
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal terhubung ke server: $e'),
-            backgroundColor: Colors.redAccent,
-          ),
-        );
+        AppNotifier.error('Gagal terhubung ke server: $e');
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -161,7 +142,6 @@ class _AuthScreenState extends State<AuthScreen> {
                       style: const TextStyle(color: Color(0xFF7A5C61), fontSize: 14),
                     ),
                     const SizedBox(height: 28),
-
                     ClipRRect(
                       borderRadius: BorderRadius.circular(28),
                       child: BackdropFilter(
@@ -239,7 +219,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               ),
                               const SizedBox(height: 22),
-
                               if (!_isLogin) ...[
                                 TextField(
                                   controller: _nameController,
@@ -259,7 +238,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                                 const SizedBox(height: 14),
                               ],
-
                               TextField(
                                 controller: _emailController,
                                 keyboardType: TextInputType.emailAddress,
@@ -278,7 +256,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               ),
                               const SizedBox(height: 14),
-
                               TextField(
                                 controller: _passwordController,
                                 obscureText: _obscurePassword,
@@ -308,7 +285,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               ),
                               const SizedBox(height: 24),
-
                               ElevatedButton(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFFE91E63),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
+import '../utils/app_notifier.dart';
 import 'edit_profile_screen.dart';
 import 'saved_products_screen.dart';
 import 'admin_product_screen.dart';
@@ -73,7 +74,10 @@ class ProfileScreenState extends State<ProfileScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Keluar Akun', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+        title: const Text(
+          'Keluar Akun',
+          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+        ),
         content: const Text('Apakah Anda yakin ingin keluar dari akun ini?'),
         actions: [
           TextButton(
@@ -95,6 +99,7 @@ class ProfileScreenState extends State<ProfileScreen> {
       resetCache();
 
       if (mounted) {
+        AppNotifier.info('Anda telah keluar dari akun');
         Navigator.pushAndRemoveUntil(
           context,
           MaterialPageRoute(builder: (context) => const AuthScreen()),
@@ -129,6 +134,8 @@ class ProfileScreenState extends State<ProfileScreen> {
     final name = _userData?['name'] ?? 'Pengguna ToneMatch';
     final email = _userData?['email'] ?? 'user@tonematch.com';
     final role = _userData?['role'] ?? 'user';
+    final String cleanServerAvatar =
+        (_userData?['avatar_url'] ?? '').toString().replaceFirst(RegExp(r'^/+'), '');
 
     return Scaffold(
       body: Stack(
@@ -140,10 +147,13 @@ class ProfileScreenState extends State<ProfileScreen> {
               children: [
                 const Text(
                   'Profil Saya',
-                  style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Color(0xFF4A2333)),
+                  style: TextStyle(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF4A2333),
+                  ),
                 ),
                 const SizedBox(height: 24),
-
                 ClipRRect(
                   borderRadius: BorderRadius.circular(24),
                   child: BackdropFilter(
@@ -158,22 +168,28 @@ class ProfileScreenState extends State<ProfileScreen> {
                       child: Row(
                         children: [
                           Container(
-                            width: 70, height: 70,
+                            width: 70,
+                            height: 70,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               image: _localImagePath != null
-                                  ? DecorationImage(image: FileImage(File(_localImagePath!)), fit: BoxFit.cover)
-                                  : (_userData?['avatar_url'] != null
+                                  ? DecorationImage(
+                                      image: FileImage(File(_localImagePath!)),
+                                      fit: BoxFit.cover,
+                                    )
+                                  : (cleanServerAvatar.isNotEmpty
                                       ? DecorationImage(
-                                          image: NetworkImage('$baseUrl/${_userData!['avatar_url']}'),
+                                          image: NetworkImage('$baseUrl/$cleanServerAvatar'),
                                           fit: BoxFit.cover,
                                         )
                                       : null),
-                              gradient: (_localImagePath == null && _userData?['avatar_url'] == null)
-                                  ? const LinearGradient(colors: [Color(0xFFE91E63), Color(0xFFff9a9e)])
+                              gradient: (_localImagePath == null && cleanServerAvatar.isEmpty)
+                                  ? const LinearGradient(
+                                      colors: [Color(0xFFE91E63), Color(0xFFff9a9e)],
+                                    )
                                   : null,
                             ),
-                            child: (_localImagePath == null && _userData?['avatar_url'] == null)
+                            child: (_localImagePath == null && cleanServerAvatar.isEmpty)
                                 ? const Icon(Icons.person, size: 35, color: Colors.white)
                                 : null,
                           ),
@@ -182,9 +198,19 @@ class ProfileScreenState extends State<ProfileScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                                Text(
+                                  name,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF4A2333),
+                                  ),
+                                ),
                                 const SizedBox(height: 4),
-                                Text(email, style: const TextStyle(fontSize: 13, color: Color(0xFF7A5C61))),
+                                Text(
+                                  email,
+                                  style: const TextStyle(fontSize: 13, color: Color(0xFF7A5C61)),
+                                ),
                                 const SizedBox(height: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -194,7 +220,11 @@ class ProfileScreenState extends State<ProfileScreen> {
                                   ),
                                   child: Text(
                                     'Role: ${role.toUpperCase()}',
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFE91E63)),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFFE91E63),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -205,11 +235,16 @@ class ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 24),
-                const Text('Menu Utama', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                const Text(
+                  'Menu Utama',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF4A2333),
+                  ),
+                ),
                 const SizedBox(height: 12),
-
                 _buildMenuTile(
                   icon: Icons.edit_outlined,
                   title: 'Edit Profil',
@@ -222,7 +257,7 @@ class ProfileScreenState extends State<ProfileScreen> {
                     if (result != null && result is Map<String, dynamic>) {
                       setState(() {
                         _isEditedLocally = true;
-                        if (_userData == null) _userData = {};
+                        _userData ??= {};
                         _userData!['name'] = result['name'];
                         _userData!['email'] = result['email'];
 
@@ -241,60 +276,77 @@ class ProfileScreenState extends State<ProfileScreen> {
                     }
                   },
                 ),
-
                 _buildMenuTile(
                   icon: Icons.favorite_outline,
                   title: 'Produk Tersimpan',
                   onTap: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => const SavedProductsScreen()));
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const SavedProductsScreen()),
+                    );
                   },
                 ),
-
                 const SizedBox(height: 16),
-                const Text('Bantuan & Informasi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                const Text(
+                  'Bantuan & Informasi',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF4A2333),
+                  ),
+                ),
                 const SizedBox(height: 12),
-
                 _buildMenuTile(
                   icon: Icons.menu_book_outlined,
                   title: 'Tutorial Penggunaan Aplikasi',
                   onTap: () => _openHelpSupport(0),
                 ),
-
                 _buildMenuTile(
                   icon: Icons.quiz_outlined,
                   title: 'FAQ (Pertanyaan Umum)',
                   onTap: () => _openHelpSupport(1),
                 ),
-
                 _buildMenuTile(
                   icon: Icons.support_agent_rounded,
                   title: 'Support & Pusat Bantuan',
                   onTap: () => _openHelpSupport(2),
                 ),
-
                 if (role == 'admin' || role == 'super_admin') ...[
                   const SizedBox(height: 16),
-                  const Text('Panel Admin', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+                  const Text(
+                    'Panel Admin',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF4A2333),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   _buildMenuTile(
                     icon: Icons.admin_panel_settings_outlined,
                     title: 'Manajemen Katalog Produk',
                     onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (context) => const AdminProductScreen()));
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (context) => const AdminProductScreen()),
+                      );
                     },
                   ),
                 ],
-
                 if (role == 'super_admin') ...[
                   _buildMenuTile(
                     icon: Icons.supervisor_account_outlined,
                     title: 'Super Admin Dashboard',
                     onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (context) => const SuperAdminDashboardScreen()));
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const SuperAdminDashboardScreen(),
+                        ),
+                      );
                     },
                   ),
                 ],
-
                 const SizedBox(height: 30),
                 OutlinedButton(
                   onPressed: _handleLogout,
@@ -315,7 +367,11 @@ class ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildMenuTile({required IconData icon, required String title, required VoidCallback onTap}) {
+  Widget _buildMenuTile({
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+  }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       child: ClipRRect(
@@ -330,7 +386,10 @@ class ProfileScreenState extends State<ProfileScreen> {
             ),
             child: ListTile(
               leading: Icon(icon, color: const Color(0xFFE91E63)),
-              title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333))),
+              title: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4A2333)),
+              ),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16, color: Color(0xFF7A5C61)),
               onTap: onTap,
             ),

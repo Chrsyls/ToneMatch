@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/app_notifier.dart';
 import 'virtual_try_on_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -30,8 +31,8 @@ class _CommunityScreenState extends State<CommunityScreen>
 
   final Map<String, String> _userPhotoCache = {};
 
-  String _selectedTypeFilter = 'all'; // 'all', 'report_card', 'preset', 'saved'
-  String _selectedToneFilter = 'all'; // 'all', 'warm', 'cool', 'neutral'
+  String _selectedTypeFilter = 'all';
+  String _selectedToneFilter = 'all';
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -60,7 +61,6 @@ class _CommunityScreenState extends State<CommunityScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Auto-refresh setiap kali tab Community kembali aktif setelah membuat post baru
     if (!_isLoading) {
       _fetchPosts(silent: true);
     }
@@ -120,7 +120,6 @@ class _CommunityScreenState extends State<CommunityScreen>
         (prefs.getStringList('saved_community_posts_$_currentUid') ?? [])
             .toSet();
 
-    // Muat cache feed terakhir lebih dulu agar tampilan langsung terisi
     final cachedFeed = prefs.getString('cached_community_posts');
     if (cachedFeed != null && cachedFeed.isNotEmpty) {
       try {
@@ -266,7 +265,8 @@ class _CommunityScreenState extends State<CommunityScreen>
         setState(() {
           _isLoading = false;
           if (_posts.isEmpty) {
-            _errorMessage = 'Koneksi ke server terputus. Tarik ke bawah untuk memuat ulang.';
+            _errorMessage =
+                'Koneksi ke server terputus. Tarik ke bawah untuk memuat ulang.';
           }
         });
       }
@@ -412,6 +412,7 @@ class _CommunityScreenState extends State<CommunityScreen>
 
   String _extractReportImageString(JsonMap map) {
     const keys = [
+      'full_image_url',
       'image_url',
       'image_base64',
       'snapshot_base64',
@@ -483,9 +484,9 @@ class _CommunityScreenState extends State<CommunityScreen>
         str.startsWith('/uploads/') ||
         str.startsWith('/static/') ||
         str.startsWith('/media/')) {
-      final normalized = str.startsWith('/') ? str : '/$str';
+      final clean = str.replaceFirst(RegExp(r'^/+'), '');
       return Image.network(
-        '$baseUrl$normalized',
+        '$baseUrl/$clean',
         fit: fit,
         width: width,
         height: height,
@@ -542,8 +543,8 @@ class _CommunityScreenState extends State<CommunityScreen>
         str.startsWith('/uploads/') ||
         str.startsWith('/static/') ||
         str.startsWith('/media/')) {
-      final normalized = str.startsWith('/') ? str : '/$str';
-      return NetworkImage('$baseUrl$normalized');
+      final clean = str.replaceFirst(RegExp(r'^/+'), '');
+      return NetworkImage('$baseUrl/$clean');
     }
     if (str.startsWith('/') || str.startsWith('file://')) {
       final file = File(str.replaceFirst('file://', ''));
@@ -725,18 +726,15 @@ class _CommunityScreenState extends State<CommunityScreen>
     await prefs.setStringList(
         'saved_community_posts_$_currentUid', _savedPostIds.toList());
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            wasSaved
-                ? 'Dihapus dari postingan tersimpan'
-                : 'Postingan disimpan ke koleksi Anda',
-          ),
-          duration: const Duration(seconds: 2),
-          backgroundColor: const Color(0xFF4A2333),
-        ),
+    if (wasSaved) {
+      AppNotifier.info(
+        'Dihapus dari postingan tersimpan',
+        duration: const Duration(seconds: 2),
+      );
+    } else {
+      AppNotifier.success(
+        'Postingan disimpan ke koleksi Anda',
+        duration: const Duration(seconds: 2),
       );
     }
 
@@ -765,18 +763,14 @@ class _CommunityScreenState extends State<CommunityScreen>
         headers: {'X-User-Uid': _currentUid},
       );
       if (res.statusCode == 200 || res.statusCode == 204) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Postingan berhasil dihapus'),
-              backgroundColor: Color(0xFF4A2333),
-            ),
-          );
-        }
+        AppNotifier.success('Postingan berhasil dihapus');
         _fetchPosts();
+      } else {
+        AppNotifier.error('Gagal menghapus postingan');
       }
     } catch (e) {
       debugPrint('Error delete post: $e');
+      AppNotifier.error('Gagal terhubung ke server');
     }
   }
 
@@ -1202,7 +1196,6 @@ class _CommunityScreenState extends State<CommunityScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
               child: Row(
@@ -1271,7 +1264,6 @@ class _CommunityScreenState extends State<CommunityScreen>
               ),
             ),
 
-            // Segmented Filter Type
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
               padding: const EdgeInsets.all(5),
@@ -1290,7 +1282,6 @@ class _CommunityScreenState extends State<CommunityScreen>
               ),
             ),
 
-            // Search Bar
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
               child: Container(
@@ -1332,7 +1323,6 @@ class _CommunityScreenState extends State<CommunityScreen>
               ),
             ),
 
-            // Tone & Saved Filter Chips
             SizedBox(
               height: 40,
               child: ListView(
@@ -1354,7 +1344,6 @@ class _CommunityScreenState extends State<CommunityScreen>
 
             const SizedBox(height: 8),
 
-            // Feed List
             Expanded(
               child: RefreshIndicator(
                 color: const Color(0xFFE91E63),
@@ -1635,7 +1624,6 @@ class _CommunityScreenState extends State<CommunityScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Top Author, Synced Avatar & Side-by-Side Badges Row
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -1737,10 +1725,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                 ),
             ],
           ),
-
           const SizedBox(height: 12),
-
-          // Title & Description
           Text(
             title,
             style: const TextStyle(
@@ -1760,10 +1745,7 @@ class _CommunityScreenState extends State<CommunityScreen>
               ),
             ),
           ],
-
           const SizedBox(height: 12),
-
-          // Report Card Snapshot Box
           if (isReportCard)
             Container(
               decoration: BoxDecoration(
@@ -1895,7 +1877,6 @@ class _CommunityScreenState extends State<CommunityScreen>
               ),
             )
           else if (items.isNotEmpty)
-            // Preset Swatches Preview
             Wrap(
               spacing: 8,
               runSpacing: 6,
@@ -1936,13 +1917,9 @@ class _CommunityScreenState extends State<CommunityScreen>
                 );
               }).toList(),
             ),
-
           const SizedBox(height: 12),
-
-          // Footer Actions: Like, Komentar, Simpan Post, & Coba Look
           Row(
             children: [
-              // Like Button
               InkWell(
                 onTap: () => _toggleLikePost(post),
                 borderRadius: BorderRadius.circular(14),
@@ -1984,8 +1961,6 @@ class _CommunityScreenState extends State<CommunityScreen>
                 ),
               ),
               const SizedBox(width: 6),
-
-              // Comment Button
               InkWell(
                 onTap: () => _openCommentsSheet(post),
                 borderRadius: BorderRadius.circular(14),
@@ -2019,8 +1994,6 @@ class _CommunityScreenState extends State<CommunityScreen>
                 ),
               ),
               const SizedBox(width: 6),
-
-              // Save / Bookmark Post Button
               InkWell(
                 onTap: () => _toggleSavePost(post),
                 borderRadius: BorderRadius.circular(14),
@@ -2049,10 +2022,7 @@ class _CommunityScreenState extends State<CommunityScreen>
                   ),
                 ),
               ),
-
               const Spacer(),
-
-              // Try-On Preset Button
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFE91E63),

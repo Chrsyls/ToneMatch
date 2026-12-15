@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import '../utils/app_notifier.dart';
 import 'community_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -601,7 +602,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
         : Uri.parse('https://www.tokopedia.com/search?st=product&q=$q');
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {}
+    } catch (_) {
+      AppNotifier.error('Tidak dapat membuka aplikasi marketplace.');
+    }
   }
 
   Future<void> _toggleSaveProduct(String productId, bool currentSaved) async {
@@ -614,18 +617,21 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
         },
         body: jsonEncode({'user_uid': _currentUid}),
       );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(currentSaved
-                ? 'Dihapus dari daftar produk favorit'
-                : 'Produk disimpan ke favorit!'),
-            backgroundColor: const Color(0xFF4A2333),
-          ),
+      if (currentSaved) {
+        AppNotifier.info(
+          'Produk dihapus dari daftar produk favorit.',
+          title: 'Favorit Diperbarui',
+        );
+      } else {
+        AppNotifier.success(
+          'Produk berhasil disimpan ke daftar favorit! ❤️',
+          title: 'Tersimpan',
         );
       }
       _fetchProductsFromBackend();
-    } catch (_) {}
+    } catch (e) {
+      AppNotifier.error('Gagal memperbarui status simpan produk.');
+    }
   }
 
   Future<void> _pickAndValidateUploadImage() async {
@@ -650,12 +656,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     } catch (e) {
       if (mounted) {
         setState(() => _isValidatingUpload = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Gagal membuka galeri: $e'),
-              backgroundColor: Colors.redAccent),
-        );
       }
+      AppNotifier.error('Gagal membuka galeri: $e');
     }
   }
 
@@ -666,6 +668,10 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
     _controller?.runJavaScript(
         "if(window.restoreLiveCameraMode) window.restoreLiveCameraMode();");
+    AppNotifier.info(
+      'Beralih kembali ke mode kamera langsung.',
+      title: 'Live Camera Aktif',
+    );
   }
 
   void _showUploadRuleViolationDialog(
@@ -756,9 +762,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
 
     if (usedItems.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Terapkan minimal 1 layer makeup sebelum membagikan.')),
+      AppNotifier.warning(
+        'Terapkan minimal 1 layer makeup sebelum membagikan ke Community.',
+        title: 'Makeup Belum Dipilih',
       );
       return;
     }
@@ -888,14 +894,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
 
                         if (res.statusCode == 200 || res.statusCode == 201) {
                           if (ctx.mounted) Navigator.pop(ctx);
+                          AppNotifier.success(
+                            'Berhasil dipublikasikan ke Makeup Community! ✨',
+                            title: 'Terpublikasi',
+                          );
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                    'Berhasil dipublikasikan ke Makeup Community!'),
-                                backgroundColor: Colors.green,
-                              ),
-                            );
                             await _navigateToCommunityAndRecalibrate();
                           }
                         } else {
@@ -906,14 +909,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                         if (ctx.mounted) {
                           setDialogState(() => isSubmitting = false);
                         }
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Gagal mempublikasikan: $e'),
-                              backgroundColor: Colors.redAccent,
-                            ),
-                          );
-                        }
+                        AppNotifier.error('Gagal mempublikasikan: $e');
                       }
                     },
               icon: isSubmitting
@@ -1852,8 +1848,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
 
     if (activeItems.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Belum ada layer makeup yang diterapkan.')),
+      AppNotifier.info(
+        'Belum ada layer makeup yang diterapkan.',
+        title: 'Makeup Kosong',
       );
       return;
     }
@@ -2443,14 +2440,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                 _isUploadedImageMode = true;
                 _isMirrorLocked = false;
               });
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  backgroundColor: Color(0xFF4A2333),
-                  content: Text(
-                      'Wajah tervalidasi! Silakan aplikasikan makeup pada foto Anda ✨'),
-                ),
-              );
             }
+            AppNotifier.success(
+              'Wajah tervalidasi! Silakan aplikasikan makeup pada foto Anda ✨',
+              title: 'Foto Siap Dicoba',
+            );
             Future.delayed(const Duration(milliseconds: 250), () {
               if (mounted) _syncLayersToSdk();
             });
@@ -3097,6 +3091,12 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
     _controller!.runJavaScript(
         "if(window.setCameraMirror) window.setCameraMirror($_isMirrorLocked);");
+    AppNotifier.info(
+      _isMirrorLocked
+          ? 'Mode cermin (mirror) kamera diaktifkan.'
+          : 'Mode cermin (mirror) kamera dimatikan.',
+      title: 'Orientasi Kamera',
+    );
   }
 
   void _setBeforeComparison(bool showBefore) {
@@ -3215,6 +3215,10 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
     _updateMatchedProduct();
     _syncLayersToSdk();
+    AppNotifier.success(
+      'Look "${templateItem['name']}" berhasil diterapkan!',
+      title: 'Preset Diterapkan',
+    );
   }
 
   void _clearSpecificCategory(String targetCat) {
@@ -3240,6 +3244,10 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     });
     _controller!.runJavaScript(
         "if(window.clearToneMatchMakeup) window.clearToneMatchMakeup();");
+    AppNotifier.info(
+      'Seluruh layer makeup telah dibersihkan.',
+      title: 'Makeup Direset',
+    );
   }
 
   @override
