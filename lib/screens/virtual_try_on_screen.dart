@@ -26,6 +26,7 @@ class VirtualTryOnScreen extends StatefulWidget {
   final String? initialProductName;
   final Map<String, String>? initialPresetLayers;
   final Map<String, int>? initialPresetPatterns;
+  final List<dynamic>? initialPresetItems;
   final double? initialOpacity;
 
   const VirtualTryOnScreen({
@@ -37,6 +38,7 @@ class VirtualTryOnScreen extends StatefulWidget {
     this.initialProductName,
     this.initialPresetLayers,
     this.initialPresetPatterns,
+    this.initialPresetItems,
     this.initialOpacity,
   });
 
@@ -58,6 +60,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
   bool _isValidatingUpload = false;
 
   final GlobalKey _reportCardKey = GlobalKey();
+  final GlobalKey _webViewViewportKey = GlobalKey();
   final String _sdkBaseUrl = 'https://makeup.tonematch.web.id/filter_baru/';
   final String baseUrl = 'http://10.4.89.111:8000';
 
@@ -149,14 +152,40 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
       _makeupOpacity = widget.initialOpacity!.clamp(0.1, 1.0);
     }
 
-    if (widget.initialPresetLayers != null &&
+    if (widget.initialPresetItems != null &&
+        widget.initialPresetItems!.isNotEmpty) {
+      String? firstValidCat;
+      for (final rawItem in widget.initialPresetItems!) {
+        if (rawItem is Map) {
+          final cat =
+              (rawItem['category'] ?? '').toString().trim().toLowerCase();
+          final hex = (rawItem['color'] ?? rawItem['color_hex'] ?? '')
+              .toString()
+              .trim();
+          final pat =
+              int.tryParse((rawItem['pattern_index'] ?? 0).toString()) ?? 0;
+
+          if (_activeMakeupStates.containsKey(cat) && hex.isNotEmpty) {
+            _activeMakeupStates[cat] = hex;
+            _activeMakeupPatterns[cat] = pat;
+            firstValidCat ??= cat;
+          }
+        }
+      }
+      if (firstValidCat != null && widget.initialCategory == null) {
+        _selectedCategory = firstValidCat;
+      }
+      _selectedColor = _activeMakeupStates[_selectedCategory];
+    } else if (widget.initialPresetLayers != null &&
         widget.initialPresetLayers!.isNotEmpty) {
       widget.initialPresetLayers!.forEach((cat, hex) {
-        if (_activeMakeupStates.containsKey(cat)) {
-          _activeMakeupStates[cat] = hex;
+        final normalizedCat = cat.toLowerCase();
+        if (_activeMakeupStates.containsKey(normalizedCat)) {
+          _activeMakeupStates[normalizedCat] = hex;
           if (widget.initialPresetPatterns != null &&
               widget.initialPresetPatterns!.containsKey(cat)) {
-            _activeMakeupPatterns[cat] = widget.initialPresetPatterns![cat] ?? 0;
+            _activeMakeupPatterns[normalizedCat] =
+                widget.initialPresetPatterns![cat] ?? 0;
           }
         }
       });
@@ -179,8 +208,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
       _controller!.runJavaScript(
           "if(window.onAppBackgrounded) window.onAppBackgrounded();");
     } else if (state == AppLifecycleState.resumed) {
-      _controller!.runJavaScript(
-          "if(window.onAppResumed) window.onAppResumed();");
+      _recalibrateSdkViewportAndMakeup();
     }
   }
 
@@ -190,6 +218,35 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     _controller?.runJavaScript(
         "if(window.cleanupToneMatchEngine) window.cleanupToneMatchEngine();");
     super.dispose();
+  }
+
+  Future<void> _recalibrateSdkViewportAndMakeup() async {
+    if (!mounted || _controller == null) return;
+    try {
+      await _controller!.runJavaScript('''
+        (async function() {
+          if (window.onAppResumed) {
+            await window.onAppResumed();
+          }
+          window.dispatchEvent(new Event('resize'));
+          if (window.applyCameraOrientation) {
+            window.applyCameraOrientation();
+          }
+          if (window.disableFaceReshape) {
+            window.disableFaceReshape();
+          }
+        })();
+      ''');
+
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (!mounted || _controller == null) return;
+
+      if (_activeMakeupStates.values.any((e) => e != null)) {
+        _syncLayersToSdk();
+      }
+    } catch (e) {
+      debugPrint('Recalibrate SDK error: $e');
+    }
   }
 
   List<JsonMap> get _makeupTemplates {
@@ -669,6 +726,15 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
     );
   }
 
+  Future<void> _navigateToCommunityAndRecalibrate() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const CommunityScreen()),
+    );
+    await _loadCommunityPresetsForMode();
+    await _recalibrateSdkViewportAndMakeup();
+  }
+
   Future<void> _showPublishToCommunityDialog({
     required String postType,
     Uint8List? capturedImageBytes,
@@ -727,6 +793,23 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (postType == 'report_card' &&
+                    capturedImageBytes != null &&
+                    capturedImageBytes.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      height: 150,
+                      width: double.infinity,
+                      color: const Color(0xFF1A1417),
+                      child: Image.memory(
+                        capturedImageBytes,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: titleCtrl,
                   decoration: InputDecoration(
@@ -771,8 +854,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                           : widget.undertone.toUpperCase();
 
                       final String? imgBase64 = (postType == 'report_card' &&
-                              capturedImageBytes != null)
-                          ? base64Encode(capturedImageBytes)
+                              capturedImageBytes != null &&
+                              capturedImageBytes.isNotEmpty)
+                          ? 'data:image/jpeg;base64,${base64Encode(capturedImageBytes)}'
                           : null;
 
                       try {
@@ -800,7 +884,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                                 'liked_by': [],
                               }),
                             )
-                            .timeout(const Duration(seconds: 10));
+                            .timeout(const Duration(seconds: 12));
 
                         if (res.statusCode == 200 || res.statusCode == 201) {
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -812,11 +896,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                                 backgroundColor: Colors.green,
                               ),
                             );
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const CommunityScreen()),
-                            );
+                            await _navigateToCommunityAndRecalibrate();
                           }
                         } else {
                           throw Exception(
@@ -1014,7 +1094,8 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                                       ],
                                     ),
                                   ),
-                                  if (capturedImageBytes != null)
+                                  if (capturedImageBytes != null &&
+                                      capturedImageBytes.isNotEmpty)
                                     Container(
                                       width: double.infinity,
                                       color: const Color(0xFF1A1417),
@@ -1022,7 +1103,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                                         aspectRatio: 3 / 3.6,
                                         child: Image.memory(
                                           capturedImageBytes,
-                                          fit: BoxFit.contain,
+                                          fit: BoxFit.cover,
                                           alignment: Alignment.center,
                                         ),
                                       ),
@@ -1530,7 +1611,9 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
           },
         );
       },
-    );
+    ).whenComplete(() {
+      _recalibrateSdkViewportAndMakeup();
+    });
   }
 
   Future<String?> _downloadReportCardAsPdf() async {
@@ -2387,14 +2470,15 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
               if (commaIdx != -1) {
                 final b64 = dataUrl.substring(commaIdx + 1);
                 final bytes = base64Decode(b64);
-                _openReportCardModal(bytes);
-              } else {
-                _openReportCardModal(null);
+                if (bytes.length > 1000) {
+                  _openReportCardModal(bytes);
+                  return;
+                }
               }
             } catch (e) {
               debugPrint('Gagal decode snapshot image: $e');
-              _openReportCardModal(null);
             }
+            _openReportCardModal(null);
           } else if (msg.startsWith('PATTERNS:')) {
             try {
               final rawJson = msg.substring('PATTERNS:'.length);
@@ -2592,28 +2676,6 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
           ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, targetW, targetH);
         }
 
-        function drawImageContainCentered(ctx, img, targetW, targetH) {
-          var srcW = img.videoWidth || img.width || targetW;
-          var srcH = img.videoHeight || img.height || targetH;
-          if (!srcW || !srcH) return;
-
-          var imgRatio = srcW / srcH;
-          var targetRatio = targetW / targetH;
-          var drawW = targetW;
-          var drawH = targetH;
-          var offsetX = 0;
-          var offsetY = 0;
-
-          if (imgRatio > targetRatio) {
-            drawH = targetW / imgRatio;
-            offsetY = (targetH - drawH) / 2;
-          } else {
-            drawW = targetH * imgRatio;
-            offsetX = (targetW - drawW) / 2;
-          }
-          ctx.drawImage(img, 0, 0, srcW, srcH, offsetX, offsetY, drawW, drawH);
-        }
-
         window.validateAndApplyUploadedImage = function(dataUrl) {
           var img = new Image();
           img.crossOrigin = 'anonymous';
@@ -2788,31 +2850,31 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                   return za - zb;
                 });
 
-                var w = (activeVideo && activeVideo.videoWidth > 0) ? activeVideo.videoWidth : 720;
-                var h = (activeVideo && activeVideo.videoHeight > 0) ? activeVideo.videoHeight : 960;
+                var outW = 720;
+                var outH = 864;
 
                 var outCanvas = document.createElement('canvas');
-                outCanvas.width = w;
-                outCanvas.height = h;
+                outCanvas.width = outW;
+                outCanvas.height = outH;
                 var ctx = outCanvas.getContext('2d');
                 ctx.fillStyle = '#141013';
-                ctx.fillRect(0, 0, w, h);
+                ctx.fillRect(0, 0, outW, outH);
 
                 ctx.save();
                 if (window.__isCameraMirrored && !window.__isUploadedMode) {
-                  ctx.translate(w, 0);
+                  ctx.translate(outW, 0);
                   ctx.scale(-1, 1);
                 }
 
                 if (window.__isUploadedMode && window.__uploadedImageObj) {
-                  drawImageContainCentered(ctx, window.__uploadedImageObj, w, h);
+                  drawImageCoverAligned(ctx, window.__uploadedImageObj, outW, outH);
                 } else if (activeVideo) {
-                  drawImageContainCentered(ctx, activeVideo, w, h);
+                  drawImageCoverAligned(ctx, activeVideo, outW, outH);
                 }
 
                 for (var j = 0; j < validCanvases.length; j++) {
                   try {
-                    drawImageContainCentered(ctx, validCanvases[j], w, h);
+                    drawImageCoverAligned(ctx, validCanvases[j], outW, outH);
                   } catch (e) {}
                 }
 
@@ -2827,7 +2889,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
                   window.ToneMatchChannel.postMessage('SNAPSHOT:');
                 }
               }
-            }, 30);
+            }, 60);
           });
         };
 
@@ -2848,6 +2910,11 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
           var mediaEls = document.querySelectorAll('video, canvas');
           for (var i = 0; i < mediaEls.length; i++) {
             if (mediaEls[i].id === 'tonematch-uploaded-source-canvas') continue;
+            mediaEls[i].style.setProperty('position', 'fixed', 'important');
+            mediaEls[i].style.setProperty('top', '0', 'important');
+            mediaEls[i].style.setProperty('left', '0', 'important');
+            mediaEls[i].style.setProperty('width', '100vw', 'important');
+            mediaEls[i].style.setProperty('height', '100vh', 'important');
             mediaEls[i].style.setProperty('transform', scaleVal, 'important');
             mediaEls[i].style.setProperty('-webkit-transform', scaleVal, 'important');
             mediaEls[i].style.setProperty('object-fit', 'cover', 'important');
@@ -2942,6 +3009,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
 
         window.syncAndApplyLayers = function(activeList, opacityVal) {
           try {
+            window.applyCameraOrientation();
             window.disableFaceReshape();
             if (window.mk && typeof window.mk.clearAll === 'function') {
               window.mk.clearAll();
@@ -3194,7 +3262,10 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
         children: [
           if (_isPermissionGranted && _controller != null)
             Positioned.fill(
-              child: WebViewWidget(controller: _controller!),
+              child: RepaintBoundary(
+                key: _webViewViewportKey,
+                child: WebViewWidget(controller: _controller!),
+              ),
             )
           else if (!_isEngineLoading && !_isPermissionGranted)
             Center(
@@ -4053,11 +4124,7 @@ class _VirtualTryOnScreenState extends State<VirtualTryOnScreen>
         } else if (value == 'products') {
           _showAllActiveProducts();
         } else if (value == 'community') {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const CommunityScreen()),
-          );
-          _loadCommunityPresetsForMode();
+          await _navigateToCommunityAndRecalibrate();
         }
       },
       itemBuilder: (ctx) => [
