@@ -3,7 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'utils/app_notifier.dart';
 import 'screens/landing_screen.dart';
-import 'screens/auth_screen.dart';
 import 'screens/main_navigation.dart';
 
 void main() async {
@@ -13,38 +12,25 @@ void main() async {
   final uid = (prefs.get('user_uid') ?? '').toString().trim();
   final flag = prefs.getBool('is_logged_in') ?? false;
   final isLoggedIn = flag || (uid.isNotEmpty && uid != 'usr_dummy_01');
-  final hasSeenLanding = prefs.getBool('has_seen_landing') ?? false;
 
   runApp(
     ToneMatchApp(
       isLoggedIn: isLoggedIn,
-      hasSeenLanding: hasSeenLanding,
     ),
   );
 }
 
 class ToneMatchApp extends StatelessWidget {
   final bool isLoggedIn;
-  final bool hasSeenLanding;
 
   const ToneMatchApp({
     super.key,
     required this.isLoggedIn,
-    required this.hasSeenLanding,
   });
 
   @override
   Widget build(BuildContext context) {
     final poppinsFontFamily = GoogleFonts.poppins().fontFamily;
-
-    Widget initialHome;
-    if (isLoggedIn) {
-      initialHome = const MainNavigation();
-    } else if (!hasSeenLanding) {
-      initialHome = const LandingScreen();
-    } else {
-      initialHome = const AuthScreen();
-    }
 
     return MaterialApp(
       title: 'ToneMatch',
@@ -70,7 +56,9 @@ class ToneMatchApp extends StatelessWidget {
           ),
         ),
       ),
-      home: initialHome,
+      // Jika sudah login -> langsung ke MainNavigation
+      // Jika belum login / pertama buka aplikasi -> selalu tampilkan LandingScreen terlebih dahulu
+      home: isLoggedIn ? const MainNavigation() : const LandingScreen(),
     );
   }
 }
