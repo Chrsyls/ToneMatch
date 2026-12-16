@@ -212,7 +212,7 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
       customBody ??
           'Halo Tim Support ToneMatch,\n\nKategori: $_selectedIssueCategory\nDetail Kendala:\n',
     );
-    final uri = Uri.parse('mailto:support@tonematch.web.id?subject=$subject&body=$body');
+    final uri = Uri.parse('mailto:falconite43@gmail.com?subject=$subject&body=$body');
     try {
       final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!launched && mounted) {
@@ -224,15 +224,15 @@ class _HelpSupportScreenState extends State<HelpSupportScreen>
   }
 
   void _copySupportEmailFallback() {
-    Clipboard.setData(const ClipboardData(text: 'support@tonematch.web.id'));
-    AppNotifier.info('Alamat email support@tonematch.web.id disalin ke clipboard.');
+    Clipboard.setData(const ClipboardData(text: 'falconite43@gmail.com'));
+    AppNotifier.info('Alamat email falconite43@gmail.com disalin ke clipboard.');
   }
 
   Future<void> _launchSupportWhatsApp() async {
     final text = Uri.encodeComponent(
       'Halo Tim Support ToneMatch, saya membutuhkan bantuan terkait aplikasi ToneMatch.',
     );
-    final uri = Uri.parse('https://wa.me/6281234567890?text=$text');
+    final uri = Uri.parse('https://wa.me/628980657707?text=$text');
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
