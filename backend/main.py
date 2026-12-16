@@ -33,12 +33,12 @@ VLM_PREDICT_URL = "https://api.tonematch.web.id/predict"
 VLM_HEALTH_URL = "https://api.tonematch.web.id/health"
 
 # =====================================================================
-# KONFIGURASI EMAIL PENGIRIM OTP & 2FA (GANTI DENGAN AKUN GMAIL ANDA)
+# KONFIGURASI EMAIL PENGIRIM OTP & 2FA
 # =====================================================================
 SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USER = "falconite43@gmail.com"       # <-- Ganti dengan email Gmail Anda
-SMTP_PASSWORD = "ptnjflsgngqcigtg"               # <-- Ganti dengan 16 digit App Password Google (tanpa spasi)
+SMTP_PORT = 465
+SMTP_USER = "falconite43@gmail.com"
+SMTP_PASSWORD = "ptnjflsgngqcigtg"  # Pastikan App Password aktif (tidak dicabut Google)
 SMTP_FROM_NAME = "ToneMatch Security"
 
 # Penyimpanan sementara kode OTP/2FA di memori server: { email: {"code": "123456", "exp": timestamp} }
@@ -84,10 +84,21 @@ def send_otp_email(recipient_email: str, otp_code: str, purpose: str = "signup")
     msg["To"] = recipient_email
     msg.attach(MIMEText(html_body, "html"))
 
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASSWORD.replace(" ", ""))
-        server.sendmail(SMTP_USER, recipient_email, msg.as_string())
+    clean_pw = SMTP_PASSWORD.replace(" ", "").strip()
+    try:
+        with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=15) as server:
+            server.login(SMTP_USER, clean_pw)
+            server.sendmail(SMTP_USER, recipient_email, msg.as_string())
+        print(f"[SMTP SUCCESS] Email OTP terkirim ke {recipient_email} via SSL 465")
+    except Exception as ssl_err:
+        print(f"[SMTP PORT 465 NOTICE] {ssl_err} -> Mencoba fallback ke port 587...")
+        with smtplib.SMTP(SMTP_HOST, 587, timeout=15) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(SMTP_USER, clean_pw)
+            server.sendmail(SMTP_USER, recipient_email, msg.as_string())
+        print(f"[SMTP SUCCESS] Email OTP terkirim ke {recipient_email} via STARTTLS 587")
 
 
 def generate_and_dispatch_otp(email: str, purpose: str = "signup") -> str:
@@ -95,12 +106,12 @@ def generate_and_dispatch_otp(email: str, purpose: str = "signup") -> str:
     otp_code = f"{random.randint(100000, 999999)}"
     OTP_STORE[email_clean] = {
         "code": otp_code,
-        "exp": time.time() + 300,  # berlaku 5 menit
+        "exp": time.time() + 300,
         "purpose": purpose,
     }
     print(f"[OTP {purpose.upper()}] {email_clean} -> {otp_code}")
 
-    if SMTP_USER != "email_pengirim_anda@gmail.com" and SMTP_PASSWORD != "abcdefghijklmnop":
+    if SMTP_USER and SMTP_PASSWORD:
         send_otp_email(email_clean, otp_code, purpose)
     return otp_code
 
@@ -354,6 +365,18 @@ async def register_user(req: RegisterRequest):
             (new_uid, req.name.strip(), email_clean, hashed_pw)
         )
         conn.commit()
+        cursor.close()
+        conn.close()
+
+        # Langsung buat dan kirim OTP ke email pendaftar
+        try:
+            generate_and_dispatch_otp(email_clean, purpose="signup")
+        except Exception as mail_err:
+            print(f"[REGISTER OTP ERROR] Gagal kirim email ke {email_clean}: {mail_err}")
+            return JSONResponse(
+                status_code=500,
+                content={"success": False, "error": f"Akun dibuat, tetapi gagal mengirim email OTP: {str(mail_err)}"}
+            )
 
         user_data = {
             "uid": new_uid,
@@ -363,8 +386,6 @@ async def register_user(req: RegisterRequest):
             "avatar_url": None,
             "two_factor_enabled": False
         }
-        cursor.close()
-        conn.close()
         return {
             "success": True,
             "requires_otp": True,
@@ -386,6 +407,7 @@ async def api_send_otp(req: SendOtpRequest):
         generate_and_dispatch_otp(email_clean, purpose=req.purpose)
         return {"success": True, "message": f"Kode verifikasi dikirim ke {email_clean}"}
     except Exception as e:
+        print(f"[SEND OTP ERROR] {e}")
         return JSONResponse(status_code=500, content={"success": False, "error": f"Gagal mengirim OTP: {str(e)}"})
 
 
@@ -490,6 +512,13 @@ async def login_user(req: LoginRequest, request: Request):
             admin_user['full_avatar_url'] = build_full_media_url(admin_user.get('avatar_url'), request)
             cursor.close()
             conn.close()
+
+            if is_2fa:
+                try:
+                    generate_and_dispatch_otp(email_clean, purpose="2fa")
+                except Exception as mail_err:
+                    return JSONResponse(status_code=500, content={"success": False, "error": f"Gagal mengirim kode 2FA: {str(mail_err)}"})
+
             return {
                 "success": True,
                 "requires_2fa": is_2fa,
@@ -521,6 +550,14 @@ async def login_user(req: LoginRequest, request: Request):
         user['full_avatar_url'] = build_full_media_url(user.get('avatar_url'), request)
         cursor.close()
         conn.close()
+
+        # Langsung kirim OTP jika user mengaktifkan 2FA
+        if is_2fa:
+            try:
+                generate_and_dispatch_otp(email_clean, purpose="2fa")
+            except Exception as mail_err:
+                return JSONResponse(status_code=500, content={"success": False, "error": f"Gagal mengirim kode 2FA: {str(mail_err)}"})
+
         return {
             "success": True,
             "requires_2fa": is_2fa,
@@ -1298,7 +1335,6 @@ async def delete_self_account(user_id: str, request: Request):
                 conn.close()
                 return JSONResponse(status_code=401, content={"success": False, "error": "Password salah! Akun batal dihapus."})
 
-        # Hapus foto avatar fisik jika ada
         if user.get("avatar_url"):
             rel = normalize_relative_media_path(user["avatar_url"])
             if rel and rel.startswith("uploads/"):
@@ -1309,7 +1345,6 @@ async def delete_self_account(user_id: str, request: Request):
                     except Exception:
                         pass
 
-        # Hapus seluruh data terkait milik user
         cursor.execute("DELETE FROM community_posts WHERE user_uid = %s", (user_id,))
         cursor.execute("DELETE FROM favorite_products WHERE user_id = %s", (user_id,))
         cursor.execute("DELETE FROM classification_histories WHERE user_id = %s", (user_id,))
