@@ -45,7 +45,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
 
     try {
-      final response = await http.get(Uri.parse('$baseUrl/api/v1/users/$_currentUid'));
+      final response =
+          await http.get(Uri.parse('$baseUrl/api/v1/users/$_currentUid'));
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
         if (decoded['success'] == true) {
@@ -69,7 +70,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _pickImage() async {
     final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+    final pickedFile =
+        await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
     if (pickedFile != null) {
       setState(() {
         _selectedImage = File(pickedFile.path);
@@ -98,13 +100,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     setState(() => _isSaving = true);
 
     try {
-      final request = http.MultipartRequest('PUT', Uri.parse('$baseUrl/api/v1/users/$_currentUid'));
+      final request = http.MultipartRequest(
+          'PUT', Uri.parse('$baseUrl/api/v1/users/$_currentUid'));
       request.fields['name'] = name;
       request.fields['email'] = email;
       request.fields['remove_avatar'] = _isAvatarRemoved ? 'true' : 'false';
 
       if (_selectedImage != null) {
-        request.files.add(await http.MultipartFile.fromPath('avatar', _selectedImage!.path));
+        request.files.add(
+            await http.MultipartFile.fromPath('avatar', _selectedImage!.path));
       }
 
       final streamedResponse = await request.send();
@@ -113,8 +117,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       if (response.statusCode == 200) {
         final decoded = json.decode(response.body);
         final prefs = await SharedPreferences.getInstance();
+
+        // Perbarui sesi aktif & pastikan status login tetap tersimpan
+        await prefs.setBool('is_logged_in', true);
         await prefs.setString('user_name', name);
         await prefs.setString('user_email', email);
+
+        // Sinkronkan email tersimpan untuk auto-fill login jika user mengganti email
+        final rememberMe = prefs.getBool('remember_me') ?? true;
+        if (rememberMe) {
+          await prefs.setString('saved_email', email);
+        }
 
         if (mounted) {
           AppNotifier.success('Profil berhasil diperbarui!');
@@ -140,8 +153,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasImage =
-        _selectedImage != null || (_serverAvatarUrl != null && !_isAvatarRemoved);
+    final bool hasImage = _selectedImage != null ||
+        (_serverAvatarUrl != null && !_isAvatarRemoved);
     final String cleanServerAvatar =
         (_serverAvatarUrl ?? '').replaceFirst(RegExp(r'^/+'), '');
 
@@ -151,7 +164,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           const DynamicBackground(),
           SafeArea(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: Color(0xFFE91E63)))
+                ? const Center(
+                    child: CircularProgressIndicator(color: Color(0xFFE91E63)))
                 : SingleChildScrollView(
                     padding: const EdgeInsets.all(24.0),
                     child: Column(
@@ -186,15 +200,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: Colors.white.withOpacity(0.7),
-                                  border: Border.all(color: Colors.white, width: 3),
+                                  border:
+                                      Border.all(color: Colors.white, width: 3),
                                   image: _selectedImage != null
                                       ? DecorationImage(
                                           image: FileImage(_selectedImage!),
                                           fit: BoxFit.cover,
                                         )
-                                      : (_serverAvatarUrl != null && !_isAvatarRemoved
+                                      : (_serverAvatarUrl != null &&
+                                              !_isAvatarRemoved
                                           ? DecorationImage(
-                                              image: NetworkImage('$baseUrl/$cleanServerAvatar'),
+                                              image: NetworkImage(
+                                                  '$baseUrl/$cleanServerAvatar'),
                                               fit: BoxFit.cover,
                                             )
                                           : null),
@@ -218,7 +235,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                       decoration: BoxDecoration(
                                         color: Colors.redAccent,
                                         shape: BoxShape.circle,
-                                        border: Border.all(color: Colors.white, width: 2),
+                                        border: Border.all(
+                                            color: Colors.white, width: 2),
                                       ),
                                       child: const Icon(
                                         Icons.delete_outline,
@@ -238,7 +256,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF4A2333),
                                       shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white, width: 2),
+                                      border: Border.all(
+                                          color: Colors.white, width: 2),
                                     ),
                                     child: const Icon(
                                       Icons.camera_alt,
