@@ -3,7 +3,11 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from PIL import Image
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 import mysql.connector
+import smtplib
+import random
 import os
 import io
 import json
@@ -28,6 +32,18 @@ PUBLIC_BASE_URL = "http://10.4.89.111:8000"
 VLM_PREDICT_URL = "https://api.tonematch.web.id/predict"
 VLM_HEALTH_URL = "https://api.tonematch.web.id/health"
 
+# =====================================================================
+# KONFIGURASI EMAIL PENGIRIM OTP & 2FA (GANTI DENGAN AKUN GMAIL ANDA)
+# =====================================================================
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 587
+SMTP_USER = "falconite43@gmail.com"       # <-- Ganti dengan email Gmail Anda
+SMTP_PASSWORD = "ptnjflsgngqcigtg"               # <-- Ganti dengan 16 digit App Password Google (tanpa spasi)
+SMTP_FROM_NAME = "ToneMatch Security"
+
+# Penyimpanan sementara kode OTP/2FA di memori server: { email: {"code": "123456", "exp": timestamp} }
+OTP_STORE: dict[str, dict] = {}
+
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -42,11 +58,54 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
 
+def send_otp_email(recipient_email: str, otp_code: str, purpose: str = "signup"):
+    is_signup = purpose == "signup"
+    subject = (
+        "Kode Verifikasi Pendaftaran ToneMatch"
+        if is_signup
+        else "Kode Autentikasi 2FA Login ToneMatch"
+    )
+
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 480px; margin: auto; padding: 24px; border-radius: 16px; background: #FFF0F5; color: #4A2333;">
+        <h2 style="color: #E91E63; margin-top: 0;">ToneMatch</h2>
+        <p>Halo,</p>
+        <p>Gunakan kode verifikasi 6 digit berikut untuk menyelesaikan proses {"pendaftaran akun baru" if is_signup else "login Autentikasi Dua Faktor (2FA)"} Anda:</p>
+        <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; text-align: center; padding: 16px; background: #ffffff; border-radius: 12px; color: #E91E63; margin: 20px 0;">
+            {otp_code}
+        </div>
+        <p style="font-size: 12px; color: #7A5C61;">Kode ini berlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.</p>
+    </div>
+    """
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = f"{SMTP_FROM_NAME} <{SMTP_USER}>"
+    msg["To"] = recipient_email
+    msg.attach(MIMEText(html_body, "html"))
+
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
+        server.starttls()
+        server.login(SMTP_USER, SMTP_PASSWORD.replace(" ", ""))
+        server.sendmail(SMTP_USER, recipient_email, msg.as_string())
+
+
+def generate_and_dispatch_otp(email: str, purpose: str = "signup") -> str:
+    email_clean = email.strip().lower()
+    otp_code = f"{random.randint(100000, 999999)}"
+    OTP_STORE[email_clean] = {
+        "code": otp_code,
+        "exp": time.time() + 300,  # berlaku 5 menit
+        "purpose": purpose,
+    }
+    print(f"[OTP {purpose.upper()}] {email_clean} -> {otp_code}")
+
+    if SMTP_USER != "email_pengirim_anda@gmail.com" and SMTP_PASSWORD != "abcdefghijklmnop":
+        send_otp_email(email_clean, otp_code, purpose)
+    return otp_code
+
+
 def normalize_relative_media_path(path_val: str | None) -> str | None:
-    """
-    Menghasilkan path relatif bersih tanpa awalan '/' (contoh: 'uploads/123_face.jpg')
-    agar aman digabung baik dengan '$baseUrl/$path' maupun Uri.parse di Flutter.
-    """
     if not path_val:
         return None
     clean = str(path_val).strip()
@@ -55,7 +114,6 @@ def normalize_relative_media_path(path_val: str | None) -> str | None:
     if clean.startswith("http://") or clean.startswith("https://") or clean.startswith("data:"):
         return clean
 
-    # Hilangkan semua '/' berlebih di depan
     clean = clean.lstrip("/")
     if not clean.startswith("uploads/"):
         clean = f"uploads/{clean}"
@@ -76,11 +134,31 @@ class RegisterRequest(BaseModel):
     name: str
     email: str
     password: str
+    require_otp: bool = True
 
 
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class SendOtpRequest(BaseModel):
+    email: str
+    purpose: str = "signup"
+    uid: str | None = None
+
+
+class VerifyOtpRequest(BaseModel):
+    email: str
+    otp: str | None = None
+    code: str | None = None
+    challenge_token: str | None = None
+    uid: str | None = None
+
+
+class Toggle2faRequest(BaseModel):
+    enabled: bool
+    email: str | None = None
 
 
 class ProductCreate(BaseModel):
@@ -118,6 +196,8 @@ def init_db():
 
         _ensure_column(cursor, "users", "avatar_url", "VARCHAR(255)")
         _ensure_column(cursor, "users", "password", "VARCHAR(255)")
+        _ensure_column(cursor, "users", "two_factor_enabled", "TINYINT(1) DEFAULT 0")
+        _ensure_column(cursor, "users", "is_verified", "TINYINT(1) DEFAULT 1")
 
         default_pw = hash_password("admin123")
         cursor.execute("SELECT uid FROM users WHERE email = 'test@tonematch.app'")
@@ -191,7 +271,6 @@ def init_db():
         _ensure_column(cursor, "community_posts", "saved_by_json", "LONGTEXT")
         _ensure_column(cursor, "community_posts", "comments_json", "LONGTEXT")
 
-        # Normalisasi path media lama di database agar konsisten tanpa leading slash berlebih
         cursor.execute("UPDATE classification_histories SET image_url = TRIM(LEADING '/' FROM image_url) WHERE image_url LIKE '/uploads/%'")
         cursor.execute("UPDATE community_posts SET image_url = TRIM(LEADING '/' FROM image_url) WHERE image_url LIKE '/uploads/%'")
         cursor.execute("UPDATE users SET avatar_url = TRIM(LEADING '/' FROM avatar_url) WHERE avatar_url LIKE '/uploads/%'")
@@ -252,7 +331,7 @@ def crop_center_face_and_analyze_skin(image_bytes: bytes):
 
 
 # =====================================================================
-# ENDPOINT AUTENTIKASI (REGISTER & LOGIN)
+# ENDPOINT AUTENTIKASI (REGISTER, OTP, 2FA & LOGIN)
 # =====================================================================
 @app.post("/api/v1/auth/register")
 async def register_user(req: RegisterRequest):
@@ -261,7 +340,7 @@ async def register_user(req: RegisterRequest):
         cursor = conn.cursor(dictionary=True)
 
         email_clean = req.email.strip().lower()
-        cursor.execute("SELECT uid FROM users WHERE email = %s", (email_clean,))
+        cursor.execute("SELECT uid FROM users WHERE LOWER(email) = %s", (email_clean,))
         if cursor.fetchone():
             cursor.close()
             conn.close()
@@ -271,7 +350,7 @@ async def register_user(req: RegisterRequest):
         hashed_pw = hash_password(req.password.strip())
 
         cursor.execute(
-            "INSERT INTO users (uid, name, email, password, role) VALUES (%s, %s, %s, %s, 'user')",
+            "INSERT INTO users (uid, name, email, password, role, two_factor_enabled, is_verified) VALUES (%s, %s, %s, %s, 'user', 0, 0)",
             (new_uid, req.name.strip(), email_clean, hashed_pw)
         )
         conn.commit()
@@ -281,11 +360,90 @@ async def register_user(req: RegisterRequest):
             "name": req.name.strip(),
             "email": email_clean,
             "role": "user",
-            "avatar_url": None
+            "avatar_url": None,
+            "two_factor_enabled": False
         }
         cursor.close()
         conn.close()
-        return {"success": True, "message": "Registrasi berhasil! Selamat datang.", "data": user_data}
+        return {
+            "success": True,
+            "requires_otp": True,
+            "message": "Akun dibuat! Silakan masukkan kode OTP yang dikirim ke email Anda.",
+            "data": user_data
+        }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.post("/api/v1/auth/send-otp")
+@app.post("/api/v1/auth/2fa/send")
+async def api_send_otp(req: SendOtpRequest):
+    try:
+        email_clean = req.email.strip().lower()
+        if not email_clean:
+            return JSONResponse(status_code=400, content={"success": False, "error": "Email wajib diisi"})
+
+        generate_and_dispatch_otp(email_clean, purpose=req.purpose)
+        return {"success": True, "message": f"Kode verifikasi dikirim ke {email_clean}"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": f"Gagal mengirim OTP: {str(e)}"})
+
+
+@app.post("/api/v1/auth/verify-otp")
+@app.post("/api/v1/auth/2fa/verify")
+async def api_verify_otp(req: VerifyOtpRequest, request: Request):
+    try:
+        email_clean = req.email.strip().lower()
+        input_code = (req.otp or req.code or "").strip()
+
+        record = OTP_STORE.get(email_clean)
+        if not record:
+            return JSONResponse(status_code=400, content={"success": False, "error": "Kode OTP tidak ditemukan. Tekan Kirim Ulang."})
+
+        if time.time() > record["exp"]:
+            OTP_STORE.pop(email_clean, None)
+            return JSONResponse(status_code=400, content={"success": False, "error": "Kode OTP sudah kedaluwarsa. Tekan Kirim Ulang."})
+
+        if record["code"] != input_code:
+            return JSONResponse(status_code=400, content={"success": False, "error": "Kode verifikasi salah!"})
+
+        OTP_STORE.pop(email_clean, None)
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("UPDATE users SET is_verified = 1 WHERE LOWER(email) = %s", (email_clean,))
+        conn.commit()
+
+        cursor.execute("SELECT uid, name, email, role, avatar_url, two_factor_enabled FROM users WHERE LOWER(email) = %s", (email_clean,))
+        user = cursor.fetchone()
+        cursor.close()
+        conn.close()
+
+        if user:
+            user['avatar_url'] = normalize_relative_media_path(user.get('avatar_url'))
+            user['full_avatar_url'] = build_full_media_url(user.get('avatar_url'), request)
+            user['two_factor_enabled'] = bool(user.get('two_factor_enabled'))
+
+        return {"success": True, "message": "Verifikasi berhasil!", "data": user or {"email": email_clean}}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.post("/api/v1/users/{user_id}/2fa")
+async def toggle_user_2fa(user_id: str, req: Toggle2faRequest):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        val = 1 if req.enabled else 0
+        cursor.execute("UPDATE users SET two_factor_enabled = %s WHERE uid = %s", (val, user_id))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {
+            "success": True,
+            "two_factor_enabled": req.enabled,
+            "message": "Autentikasi 2FA diaktifkan!" if req.enabled else "Autentikasi 2FA dinonaktifkan."
+        }
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
@@ -300,10 +458,11 @@ async def login_user(req: LoginRequest, request: Request):
         hashed_pw = hash_password(req.password.strip())
 
         _ensure_column(cursor, "users", "password", "VARCHAR(255)")
+        _ensure_column(cursor, "users", "two_factor_enabled", "TINYINT(1) DEFAULT 0")
         conn.commit()
 
         if email_clean == "test@tonematch.app" and req.password.strip() == "admin123":
-            cursor.execute("SELECT uid, name, email, role, avatar_url FROM users WHERE email = %s", (email_clean,))
+            cursor.execute("SELECT uid, name, email, role, avatar_url, two_factor_enabled FROM users WHERE email = %s", (email_clean,))
             admin_user = cursor.fetchone()
             if not admin_user:
                 cursor.execute("SELECT uid FROM users WHERE uid = 'usr_dummy_01'")
@@ -318,20 +477,27 @@ async def login_user(req: LoginRequest, request: Request):
                         (email_clean, hashed_pw)
                     )
                 conn.commit()
-                cursor.execute("SELECT uid, name, email, role, avatar_url FROM users WHERE email = %s", (email_clean,))
+                cursor.execute("SELECT uid, name, email, role, avatar_url, two_factor_enabled FROM users WHERE email = %s", (email_clean,))
                 admin_user = cursor.fetchone()
             else:
                 cursor.execute("UPDATE users SET role = 'super_admin', password = %s WHERE email = %s", (hashed_pw, email_clean))
                 conn.commit()
                 admin_user['role'] = 'super_admin'
 
+            is_2fa = bool(admin_user.get('two_factor_enabled'))
+            admin_user['two_factor_enabled'] = is_2fa
             admin_user['avatar_url'] = normalize_relative_media_path(admin_user.get('avatar_url'))
             admin_user['full_avatar_url'] = build_full_media_url(admin_user.get('avatar_url'), request)
             cursor.close()
             conn.close()
-            return {"success": True, "message": f"Selamat datang Super Admin, {admin_user['name']}!", "data": admin_user}
+            return {
+                "success": True,
+                "requires_2fa": is_2fa,
+                "message": f"Selamat datang Super Admin, {admin_user['name']}!",
+                "data": admin_user
+            }
 
-        cursor.execute("SELECT uid, name, email, role, avatar_url, password FROM users WHERE LOWER(email) = %s", (email_clean,))
+        cursor.execute("SELECT uid, name, email, role, avatar_url, password, two_factor_enabled FROM users WHERE LOWER(email) = %s", (email_clean,))
         user = cursor.fetchone()
 
         if not user:
@@ -349,11 +515,18 @@ async def login_user(req: LoginRequest, request: Request):
             conn.commit()
 
         user.pop("password", None)
+        is_2fa = bool(user.get('two_factor_enabled'))
+        user['two_factor_enabled'] = is_2fa
         user['avatar_url'] = normalize_relative_media_path(user.get('avatar_url'))
         user['full_avatar_url'] = build_full_media_url(user.get('avatar_url'), request)
         cursor.close()
         conn.close()
-        return {"success": True, "message": f"Selamat datang kembali, {user['name']}!", "data": user}
+        return {
+            "success": True,
+            "requires_2fa": is_2fa,
+            "message": f"Selamat datang kembali, {user['name']}!",
+            "data": user
+        }
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
@@ -1027,17 +1200,18 @@ def get_user_profile(user_id: str, request: Request):
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT uid, email, name, role, avatar_url FROM users WHERE uid = %s", (user_id,))
+        cursor.execute("SELECT uid, email, name, role, avatar_url, two_factor_enabled FROM users WHERE uid = %s", (user_id,))
         user = cursor.fetchone()
         if not user:
             cursor.execute("INSERT INTO users (uid, email, name, role) VALUES (%s, %s, %s, %s)", (user_id, 'test@tonematch.app', 'Alvito Aryo', 'super_admin' if user_id == 'usr_dummy_01' else 'user'))
             conn.commit()
-            cursor.execute("SELECT uid, email, name, role, avatar_url FROM users WHERE uid = %s", (user_id,))
+            cursor.execute("SELECT uid, email, name, role, avatar_url, two_factor_enabled FROM users WHERE uid = %s", (user_id,))
             user = cursor.fetchone()
         if user:
             rel = normalize_relative_media_path(user.get('avatar_url'))
             user['avatar_url'] = rel
             user['full_avatar_url'] = build_full_media_url(rel, request)
+            user['two_factor_enabled'] = bool(user.get('two_factor_enabled'))
         cursor.close()
         conn.close()
         return {"success": True, "data": user}
@@ -1093,6 +1267,58 @@ def update_user_profile(
             "full_avatar_url": full_avatar,
             "role": new_role
         }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+
+
+@app.delete("/api/v1/users/{user_id}")
+async def delete_self_account(user_id: str, request: Request):
+    try:
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+
+        password_input = (body.get("password") or "").strip()
+
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT uid, password, avatar_url FROM users WHERE uid = %s", (user_id,))
+        user = cursor.fetchone()
+
+        if not user:
+            cursor.close()
+            conn.close()
+            return JSONResponse(status_code=404, content={"success": False, "error": "Akun tidak ditemukan."})
+
+        if password_input and user.get("password"):
+            if user["password"] != hash_password(password_input):
+                cursor.close()
+                conn.close()
+                return JSONResponse(status_code=401, content={"success": False, "error": "Password salah! Akun batal dihapus."})
+
+        # Hapus foto avatar fisik jika ada
+        if user.get("avatar_url"):
+            rel = normalize_relative_media_path(user["avatar_url"])
+            if rel and rel.startswith("uploads/"):
+                disk_path = os.path.join(BASE_DIR, rel)
+                if os.path.exists(disk_path):
+                    try:
+                        os.remove(disk_path)
+                    except Exception:
+                        pass
+
+        # Hapus seluruh data terkait milik user
+        cursor.execute("DELETE FROM community_posts WHERE user_uid = %s", (user_id,))
+        cursor.execute("DELETE FROM favorite_products WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM classification_histories WHERE user_id = %s", (user_id,))
+        cursor.execute("DELETE FROM users WHERE uid = %s", (user_id,))
+        conn.commit()
+        cursor.close()
+        conn.close()
+
+        return {"success": True, "message": "Akun beserta seluruh data Anda berhasil dihapus secara permanen."}
     except Exception as e:
         return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 

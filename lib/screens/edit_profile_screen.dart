@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/dynamic_background.dart';
 import '../utils/app_notifier.dart';
+import '../widgets/account_security_section.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -25,6 +26,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool _isLoading = true;
   bool _isSaving = false;
   String _currentUid = 'usr_dummy_01';
+  String _loadedEmail = '';
   final String baseUrl = 'http://10.4.89.111:8000';
 
   @override
@@ -43,6 +45,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _loadCurrentProfile() async {
     final prefs = await SharedPreferences.getInstance();
     _currentUid = prefs.getString('user_uid') ?? 'usr_dummy_01';
+    final fallbackName = prefs.getString('user_name') ?? '';
+    final fallbackEmail = prefs.getString('user_email') ?? '';
 
     try {
       final response =
@@ -53,8 +57,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           final data = decoded['data'];
           if (mounted) {
             setState(() {
-              _nameController.text = data['name'] ?? '';
-              _emailController.text = data['email'] ?? '';
+              _nameController.text = data['name'] ?? fallbackName;
+              _emailController.text = data['email'] ?? fallbackEmail;
+              _loadedEmail = (_emailController.text).trim();
               _serverAvatarUrl = data['avatar_url'];
               _isLoading = false;
             });
@@ -65,7 +70,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     } catch (e) {
       debugPrint('Gagal memuat profil: $e');
     }
-    if (mounted) setState(() => _isLoading = false);
+
+    if (mounted) {
+      setState(() {
+        _nameController.text = fallbackName;
+        _emailController.text = fallbackEmail;
+        _loadedEmail = fallbackEmail.trim();
+        _isLoading = false;
+      });
+    }
   }
 
   Future<void> _pickImage() async {
@@ -123,6 +136,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         await prefs.setString('user_name', name);
         await prefs.setString('user_email', email);
 
+        // Sinkronkan flag 2FA jika user mengganti alamat email
+        if (_loadedEmail.isNotEmpty &&
+            _loadedEmail.toLowerCase() != email.toLowerCase()) {
+          final old2fa =
+              prefs.getBool('2fa_enabled_${_loadedEmail.toLowerCase()}') ??
+                  prefs.getBool('is_2fa_enabled') ??
+                  false;
+          await prefs.setBool('2fa_enabled_${email.toLowerCase()}', old2fa);
+          await prefs.remove('2fa_enabled_${_loadedEmail.toLowerCase()}');
+        }
+
         // Sinkronkan email tersimpan untuk auto-fill login jika user mengganti email
         final rememberMe = prefs.getBool('remember_me') ?? true;
         if (rememberMe) {
@@ -130,6 +154,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         }
 
         if (mounted) {
+          setState(() => _loadedEmail = email);
           AppNotifier.success('Profil berhasil diperbarui!');
           Navigator.pop(context, {
             'name': name,
@@ -341,7 +366,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 24),
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFFE91E63),
@@ -368,6 +393,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                                     color: Colors.white,
                                   ),
                                 ),
+                        ),
+                        const SizedBox(height: 20),
+
+                        // MODUL KEAMANAN AKUN (2FA & HAPUS AKUN PERMANEN)
+                        AccountSecuritySection(
+                          userUid: _currentUid,
+                          userEmail: _loadedEmail.isNotEmpty
+                              ? _loadedEmail
+                              : _emailController.text.trim(),
+                          baseUrl: baseUrl,
                         ),
                       ],
                     ),
